@@ -29,25 +29,13 @@ import { generate as eddsaGenerate } from './eddsa.js';
 import { generate as ecdhXGenerate, validateParams as ecdhXValidateParams } from './ecdh_x.js';
 
 const webCrypto = util.cryptoProviders.getWebCrypto();
-const nodeCrypto = util.cryptoProviders.getNodeCrypto();
 
 const webCurves = {
   [enums.curve.nistP256]: 'P-256',
   [enums.curve.nistP384]: 'P-384',
   [enums.curve.nistP521]: 'P-521'
 };
-const knownCurves = nodeCrypto ? nodeCrypto.getCurves() : [];
-const nodeCurves = nodeCrypto ? {
-  [enums.curve.secp256k1]: knownCurves.includes('secp256k1') ? 'secp256k1' : undefined,
-  [enums.curve.nistP256]: knownCurves.includes('prime256v1') ? 'prime256v1' : undefined,
-  [enums.curve.nistP384]: knownCurves.includes('secp384r1') ? 'secp384r1' : undefined,
-  [enums.curve.nistP521]: knownCurves.includes('secp521r1') ? 'secp521r1' : undefined,
-  [enums.curve.ed25519Legacy]: knownCurves.includes('ED25519') ? 'ED25519' : undefined,
-  [enums.curve.curve25519Legacy]: knownCurves.includes('X25519') ? 'X25519' : undefined,
-  [enums.curve.brainpoolP256r1]: knownCurves.includes('brainpoolP256r1') ? 'brainpoolP256r1' : undefined,
-  [enums.curve.brainpoolP384r1]: knownCurves.includes('brainpoolP384r1') ? 'brainpoolP384r1' : undefined,
-  [enums.curve.brainpoolP512r1]: knownCurves.includes('brainpoolP512r1') ? 'brainpoolP512r1' : undefined
-} : {};
+const knownCurves = [];
 
 const curves = {
   [enums.curve.nistP256]: {
@@ -55,7 +43,6 @@ const curves = {
     keyType: enums.publicKey.ecdsa,
     hash: enums.hash.sha256,
     cipher: enums.symmetric.aes128,
-    node: nodeCurves[enums.curve.nistP256],
     web: webCurves[enums.curve.nistP256],
     payloadSize: 32,
     sharedSize: 256,
@@ -66,7 +53,6 @@ const curves = {
     keyType: enums.publicKey.ecdsa,
     hash: enums.hash.sha384,
     cipher: enums.symmetric.aes192,
-    node: nodeCurves[enums.curve.nistP384],
     web: webCurves[enums.curve.nistP384],
     payloadSize: 48,
     sharedSize: 384,
@@ -77,7 +63,6 @@ const curves = {
     keyType: enums.publicKey.ecdsa,
     hash: enums.hash.sha512,
     cipher: enums.symmetric.aes256,
-    node: nodeCurves[enums.curve.nistP521],
     web: webCurves[enums.curve.nistP521],
     payloadSize: 66,
     sharedSize: 528,
@@ -88,7 +73,6 @@ const curves = {
     keyType: enums.publicKey.ecdsa,
     hash: enums.hash.sha256,
     cipher: enums.symmetric.aes128,
-    node: nodeCurves[enums.curve.secp256k1],
     payloadSize: 32,
     wireFormatLeadingByte: 0x04
   },
@@ -96,7 +80,6 @@ const curves = {
     oid: [0x06, 0x09, 0x2B, 0x06, 0x01, 0x04, 0x01, 0xDA, 0x47, 0x0F, 0x01],
     keyType: enums.publicKey.eddsaLegacy,
     hash: enums.hash.sha512,
-    node: false, // nodeCurves.ed25519 TODO
     payloadSize: 32,
     wireFormatLeadingByte: 0x40
   },
@@ -105,7 +88,6 @@ const curves = {
     keyType: enums.publicKey.ecdh,
     hash: enums.hash.sha256,
     cipher: enums.symmetric.aes128,
-    node: false, // nodeCurves.curve25519 TODO
     payloadSize: 32,
     wireFormatLeadingByte: 0x40
   },
@@ -114,7 +96,6 @@ const curves = {
     keyType: enums.publicKey.ecdsa,
     hash: enums.hash.sha256,
     cipher: enums.symmetric.aes128,
-    node: nodeCurves[enums.curve.brainpoolP256r1],
     payloadSize: 32,
     wireFormatLeadingByte: 0x04
   },
@@ -123,7 +104,6 @@ const curves = {
     keyType: enums.publicKey.ecdsa,
     hash: enums.hash.sha384,
     cipher: enums.symmetric.aes192,
-    node: nodeCurves[enums.curve.brainpoolP384r1],
     payloadSize: 48,
     wireFormatLeadingByte: 0x04
   },
@@ -132,7 +112,6 @@ const curves = {
     keyType: enums.publicKey.ecdsa,
     hash: enums.hash.sha512,
     cipher: enums.symmetric.aes256,
-    node: nodeCurves[enums.curve.brainpoolP512r1],
     payloadSize: 64,
     wireFormatLeadingByte: 0x04
   }
@@ -154,15 +133,12 @@ class CurveWithOID {
     this.oid = params.oid;
     this.hash = params.hash;
     this.cipher = params.cipher;
-    this.node = params.node;
     this.web = params.web;
     this.payloadSize = params.payloadSize;
     this.sharedSize = params.sharedSize;
     this.wireFormatLeadingByte = params.wireFormatLeadingByte;
     if (this.web && util.cryptoProviders.getWebCrypto()) {
       this.type = 'web';
-    } else if (this.node && util.cryptoProviders.getNodeCrypto()) {
-      this.type = 'node';
     } else if (this.name === enums.curve.curve25519Legacy) {
       this.type = 'curve25519Legacy';
     } else if (this.name === enums.curve.ed25519Legacy) {
@@ -182,8 +158,6 @@ class CurveWithOID {
           util.printDebugError('Browser did not support generating ec key ' + err.message);
           return jsGenKeyPair(this.name);
         }
-      case 'node':
-        return nodeGenKeyPair(this.name, this.payloadSize);
       case 'curve25519Legacy': {
         // the private key must be stored in big endian and already clamped: https://www.ietf.org/archive/id/draft-ietf-openpgp-crypto-refresh-13.html#section-5.5.5.6.1.1-3
         const { k, A } = await ecdhXGenerate(enums.publicKey.x25519);
@@ -291,7 +265,7 @@ function checkPublicPointEnconding(curve, V) {
 }
 
 export {
-  CurveWithOID, curves, webCurves, nodeCurves, generate, getPreferredHashAlgo, jwkToRawPublic, rawPublicToJWK, privateToJWK, validateStandardParams, checkPublicPointEnconding
+  CurveWithOID, curves, webCurves, generate, getPreferredHashAlgo, jwkToRawPublic, rawPublicToJWK, privateToJWK, validateStandardParams, checkPublicPointEnconding
 };
 
 //////////////////////////
@@ -316,18 +290,6 @@ async function webGenKeyPair(name, wireFormatLeadingByte) {
   return {
     publicKey: jwkToRawPublic(publicKey, wireFormatLeadingByte),
     privateKey: b64ToUint8Array(privateKey.d, true)
-  };
-}
-
-function nodeGenKeyPair(name, expectedPayloadSize) {
-  // Note: ECDSA and ECDH key generation is structurally equivalent
-  const ecdh = nodeCrypto.createECDH(nodeCurves[name]);
-  ecdh.generateKeys();
-  return {
-    publicKey: new Uint8Array(ecdh.getPublicKey()),
-    // Node does not pad the privateKey; BrainpoolP384 keys are the most likely to be 1 byte short
-    // (rare, less than 1% of the time)
-    privateKey: util.leftPad(new Uint8Array(ecdh.getPrivateKey()), expectedPayloadSize)
   };
 }
 

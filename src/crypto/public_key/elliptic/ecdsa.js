@@ -25,10 +25,9 @@ import enums from '../../../enums.ts';
 import * as util from '../../../util.ts';
 import { getRandomBytes } from '../../random.js';
 import { computeDigest } from '../../hash/index.js';
-import { CurveWithOID, webCurves, privateToJWK, rawPublicToJWK, validateStandardParams, nodeCurves, checkPublicPointEnconding } from './oid_curves.js';
+import { CurveWithOID, webCurves, privateToJWK, rawPublicToJWK, validateStandardParams, checkPublicPointEnconding } from './oid_curves.js';
 
 const webCrypto = util.cryptoProviders.getWebCrypto();
-const nodeCrypto = util.cryptoProviders.getNodeCrypto();
 
 /**
  * Sign a message using the provided key
@@ -62,8 +61,6 @@ export async function sign(oid, hashAlgo, message, publicKey, privateKey, hashed
           util.printDebugError('Browser did not support signing: ' + err.message);
         }
         break;
-      case 'node':
-        return nodeSign(curve, hashAlgo, message, privateKey);
     }
   }
 
@@ -117,10 +114,6 @@ export async function verify(oid, hashAlgo, signature, message, publicKey, hashe
           util.printDebugError('Browser did not support verifying: ' + err.message);
         }
         break;
-      case 'node': {
-        const verified = nodeVerify(curve, hashAlgo, signature, message, publicKey);
-        return verified || tryFallbackVerificationForOldBug();
-      }
     }
   }
 
@@ -143,11 +136,10 @@ export async function validateParams(oid, Q, d) {
     return false;
   }
 
-  // To speed up the validation, we try to use node- or webcrypto when available
+  // To speed up the validation, we try to use webcrypto when available
   // and sign + verify a random message
   switch (curve.type) {
-    case 'web':
-    case 'node': {
+    case 'web': {
       const message = getRandomBytes(8);
       const hashAlgo = enums.hash.sha256;
       const hashed = await computeDigest(hashAlgo, message);
@@ -237,47 +229,4 @@ async function webVerify(curve, hashAlgo, { r, s }, message, publicKey) {
     signature,
     message
   );
-}
-
-function nodeSign(curve, hashAlgo, message, privateKey) {
-  // JWT encoding cannot be used for now, as Brainpool curves are not supported
-  const ecKeyUtils = util.nodeRequire('eckey-utils');
-  const nodeBuffer = util.getNodeBuffer();
-  const { privateKey: derPrivateKey } = ecKeyUtils.generateDer({
-    curveName: nodeCurves[curve.name],
-    privateKey: nodeBuffer.from(privateKey)
-  });
-
-  const signInstance = nodeCrypto.createSign(enums.read(enums.hash, hashAlgo));
-  signInstance.write(message);
-  signInstance.end();
-
-  const signature = new Uint8Array(signInstance.sign({ key: derPrivateKey, format: 'der', type: 'sec1', dsaEncoding: 'ieee-p1363' }));
-  const len = curve.payloadSize;
-
-  return {
-    r: signature.subarray(0, len),
-    s: signature.subarray(len, len << 1)
-  };
-}
-
-function nodeVerify(curve, hashAlgo, { r, s }, message, publicKey) {
-  const ecKeyUtils = util.nodeRequire('eckey-utils');
-  const nodeBuffer = util.getNodeBuffer();
-  const { publicKey: derPublicKey } = ecKeyUtils.generateDer({
-    curveName: nodeCurves[curve.name],
-    publicKey: nodeBuffer.from(publicKey)
-  });
-
-  const verifyInstance = nodeCrypto.createVerify(enums.read(enums.hash, hashAlgo));
-  verifyInstance.write(message);
-  verifyInstance.end();
-
-  const signature = util.concatUint8Array([r, s]);
-
-  try {
-    return verifyInstance.verify({ key: derPublicKey, format: 'der', type: 'spki', dsaEncoding: 'ieee-p1363' }, signature);
-  } catch {
-    return false;
-  }
 }

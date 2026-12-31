@@ -31,19 +31,8 @@ import { getLegacyCipher, getCipherParams } from '../cipher/index.js';
 import { getRandomBytes } from '../random.js';
 
 const webCrypto = util.cryptoProviders.getWebCrypto();
-const nodeCrypto = util.cryptoProviders.getNodeCrypto();
 
-const knownAlgos = nodeCrypto ? nodeCrypto.getCiphers() : [];
-const nodeAlgos = {
-  idea: knownAlgos.includes('idea-cfb') ? 'idea-cfb' : undefined, /* Unused, not implemented */
-  tripledes: knownAlgos.includes('des-ede3-cfb') ? 'des-ede3-cfb' : undefined,
-  cast5: knownAlgos.includes('cast5-cfb') ? 'cast5-cfb' : undefined,
-  blowfish: knownAlgos.includes('bf-cfb') ? 'bf-cfb' : undefined,
-  aes128: knownAlgos.includes('aes-128-cfb') ? 'aes-128-cfb' : undefined,
-  aes192: knownAlgos.includes('aes-192-cfb') ? 'aes-192-cfb' : undefined,
-  aes256: knownAlgos.includes('aes-256-cfb') ? 'aes-256-cfb' : undefined
-  /* twofish is not implemented in OpenSSL */
-};
+const knownAlgos = [];
 
 /**
  * Generates a random byte prefix for the specified algorithm
@@ -69,9 +58,6 @@ export function getPrefixRandom(algo) {
  */
 export async function encrypt(algo, key, plaintext, iv, config) {
   const algoName = enums.read(enums.symmetric, algo);
-  if (util.cryptoProviders.getNodeCrypto() && nodeAlgos[algoName]) { // Node crypto library.
-    return nodeEncrypt(algo, key, plaintext, iv);
-  }
   if (util.isAES(algo)) {
     return aesEncrypt(algo, key, plaintext, iv, config);
   }
@@ -112,9 +98,6 @@ export async function encrypt(algo, key, plaintext, iv, config) {
  */
 export async function decrypt(algo, key, ciphertext, iv) {
   const algoName = enums.read(enums.symmetric, algo);
-  if (nodeCrypto && nodeAlgos[algoName]) { // Node crypto library.
-    return nodeDecrypt(algo, key, ciphertext, iv);
-  }
   if (util.isAES(algo)) {
     return aesDecrypt(algo, key, ciphertext, iv);
   }
@@ -376,15 +359,3 @@ function xorMut(a, b) {
 }
 
 const getUint32Array = arr => new Uint32Array(arr.buffer, arr.byteOffset, Math.floor(arr.byteLength / 4));
-
-function nodeEncrypt(algo, key, pt, iv) {
-  const algoName = enums.read(enums.symmetric, algo);
-  const cipherObj = new nodeCrypto.createCipheriv(nodeAlgos[algoName], key, iv);
-  return streamTransform(pt, value => new Uint8Array(cipherObj.update(value)));
-}
-
-function nodeDecrypt(algo, key, ct, iv) {
-  const algoName = enums.read(enums.symmetric, algo);
-  const decipherObj = new nodeCrypto.createDecipheriv(nodeAlgos[algoName], key, iv);
-  return streamTransform(ct, value => new Uint8Array(decipherObj.update(value)));
-}

@@ -29,7 +29,6 @@ import { bigIntToUint8Array, bitLength, byteLength, mod, modExp, modInv, uint8Ar
 import { getHashByteLength } from '../hash/index.js';
 
 const webCrypto = util.cryptoProviders.getWebCrypto();
-const nodeCrypto = util.cryptoProviders.getNodeCrypto();
 const _1n = BigInt(1);
 
 /** Create signature
@@ -98,9 +97,6 @@ export async function verify(hashAlgo, data, s, n, e, hashed) {
  */
 // eslint-disable-next-line @typescript-eslint/require-await
 export async function encrypt(data, n, e) {
-  if (util.cryptoProviders.getNodeCrypto()) {
-    return nodeEncrypt(data, n, e);
-  }
   return bnEncrypt(data, n, e);
 }
 
@@ -121,7 +117,6 @@ export async function encrypt(data, n, e) {
  */
 // eslint-disable-next-line @typescript-eslint/require-await
 export async function decrypt(data, n, e, d, p, q, u, randomPayload) {
-  // Node v22+ no longer supports native NodeCrypto PKCS#1 decryption
   return bnDecrypt(data, n, e, d, p, q, u, randomPayload);
 }
 
@@ -250,13 +245,6 @@ async function webVerify(hashName, data, s, n, e) {
     hash: { name:  hashName }
   }, false, ['verify']);
   return webCrypto.verify('RSASSA-PKCS1-v1_5', key, s, data);
-}
-
-function nodeEncrypt(data, n, e) {
-  const jwk = publicToJWK(n, e);
-  const key = { key: jwk, format: 'jwk', type: 'pkcs1', padding: nodeCrypto.constants.RSA_PKCS1_PADDING };
-
-  return new Uint8Array(nodeCrypto.publicEncrypt(key, data));
 }
 
 function bnEncrypt(data, n, e) {

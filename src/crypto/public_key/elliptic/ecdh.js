@@ -106,8 +106,6 @@ async function genPublicEphemeralKey(curve, Q) {
         }
       }
       break;
-    case 'node':
-      return nodePublicEphemeralKey(curve, Q);
     default:
       return jsPublicEphemeralKey(curve, Q);
   }
@@ -171,8 +169,6 @@ async function genPrivateEphemeralKey(curve, V, Q, d) {
         }
       }
       break;
-    case 'node':
-      return nodePrivateEphemeralKey(curve, V, d);
     default:
       return jsPrivateEphemeralKey(curve, V, d);
   }
@@ -329,42 +325,5 @@ async function webPublicEphemeralKey(curve, Q) {
   [s, p] = await Promise.all([s, p]);
   const sharedKey = new Uint8Array(s);
   const publicKey = new Uint8Array(jwkToRawPublic(p, curve.wireFormatLeadingByte));
-  return { publicKey, sharedKey };
-}
-
-/**
- * Generate ECDHE secret from private key and public part of ephemeral key using nodeCrypto
- *
- * @param {CurveWithOID} curve - Elliptic curve object
- * @param {Uint8Array} V - Public part of ephemeral key
- * @param {Uint8Array} d - Recipient private key
- * @returns {Promise<{secretKey: Uint8Array, sharedKey: Uint8Array}>}
- * @async
- */
-function nodePrivateEphemeralKey(curve, V, d) {
-  const nodeCrypto = util.cryptoProviders.getNodeCrypto();
-  const recipient = nodeCrypto.createECDH(curve.node);
-  recipient.setPrivateKey(d);
-  const sharedKey = new Uint8Array(recipient.computeSecret(V));
-  // If `d` was padded, `setPrivateKey` drops the zeros, hence we need to re-pad
-  const secretKey = util.leftPad(new Uint8Array(recipient.getPrivateKey()), curve.payloadSize);
-  return { secretKey, sharedKey };
-}
-
-/**
- * Generate ECDHE ephemeral key and secret from public key using nodeCrypto
- *
- * @param {CurveWithOID} curve - Elliptic curve object
- * @param {Uint8Array} Q - Recipient public key
- * @returns {Promise<{publicKey: Uint8Array, sharedKey: Uint8Array}>}
- * @async
- */
-function nodePublicEphemeralKey(curve, Q) {
-  const nodeCrypto = util.cryptoProviders.getNodeCrypto();
-  const sender = nodeCrypto.createECDH(curve.node);
-  sender.generateKeys();
-  // `computeSecret()` always pads to size, unlike `getPrivateKey()`
-  const sharedKey = new Uint8Array(sender.computeSecret(Q));
-  const publicKey = new Uint8Array(sender.getPublicKey());
   return { publicKey, sharedKey };
 }

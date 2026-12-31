@@ -9,7 +9,7 @@
  *  - Errietta Kostala <https://github.com/errietta>
  */
 
-import type { WebStream as GenericWebStream, NodeWebStream as GenericNodeWebStream } from '@openpgp/web-stream-tools';
+import type { WebStream as GenericWebStream } from '@openpgp/web-stream-tools';
 import enums, { type Enums, type EnumLabels } from './enums.ts';
 import config, { type Config, type PartialConfig } from './config.ts';
 
@@ -20,8 +20,7 @@ type Data = Uint8Array | string;
 // web-stream-tools might end up supporting additional data types, so we re-declare the types
 // to enforce the type contraint that we need.
 export type WebStream<T extends Data> = GenericWebStream<T>;
-export type NodeWebStream<T extends Data> = GenericNodeWebStream<T>;
-export type Stream<T extends Data> = WebStream<T> | NodeWebStream<T>;
+export type Stream<T extends Data> = WebStream<T>;
 export type MaybeStream<T extends Data> = T | Stream<T>;
 type MaybeArray<T> = T | Array<T>;
 /** @dev this type is needed since jsdoc/better-doc fail to parse it when inlined as return type */
@@ -230,24 +229,20 @@ export function createMessage<T extends MaybeStream<Uint8Array>>(options: { bina
 
 export function encrypt<T extends MaybeStream<Data>>(options: EncryptOptions & { message: Message<T>, format?: 'armored' }): Promise<
   T extends WebStream<Data> ? WebStream<string> :
-  T extends NodeWebStream<Data> ? NodeWebStream<string> :
   string
 >;
 export function encrypt<T extends MaybeStream<Data>>(options: EncryptOptions & { message: Message<T>, format: 'binary' }): Promise<
   T extends WebStream<Data> ? WebStream<Uint8Array> :
-  T extends NodeWebStream<Data> ? NodeWebStream<Uint8Array> :
   Uint8Array
 >;
 export function encrypt<T extends MaybeStream<Data>>(options: EncryptOptions & { message: Message<T>, format: 'object' }): Promise<Message<T>>;
 
 export function sign<T extends MaybeStream<Data>>(options: SignOptions & { message: Message<T>, format?: 'armored' }): Promise<
   T extends WebStream<Data> ? WebStream<string> :
-  T extends NodeWebStream<Data> ? NodeWebStream<string> :
   string
 >;
 export function sign<T extends MaybeStream<Data>>(options: SignOptions & { message: Message<T>, format: 'binary' }): Promise<
   T extends WebStream<Data> ? WebStream<Uint8Array> :
-  T extends NodeWebStream<Data> ? NodeWebStream<Uint8Array> :
   Uint8Array
 >;
 export function sign<T extends MaybeStream<Data>>(options: SignOptions & { message: Message<T>, format: 'object' }): Promise<Message<T>>;
@@ -257,25 +252,21 @@ export function sign(options: SignOptions & { message: CleartextMessage, format:
 export function decrypt<T extends MaybeStream<Data>>(options: DecryptOptions & { message: Message<T>, format: 'binary' }): Promise<DecryptMessageResult & {
   data:
   T extends WebStream<Data> ? WebStream<Uint8Array> :
-  T extends NodeWebStream<Data> ? NodeWebStream<Uint8Array> :
   Uint8Array
 }>;
 export function decrypt<T extends MaybeStream<Data>>(options: DecryptOptions & { message: Message<T> }): Promise<DecryptMessageResult & {
   data:
   T extends WebStream<Data> ? WebStream<string> :
-  T extends NodeWebStream<Data> ? NodeWebStream<string> :
   string
 }>;
 
 export function verify(options: VerifyOptions & { message: CleartextMessage, format?: 'utf8' }): Promise<VerifyMessageResult<string>>;
 export function verify<T extends MaybeStream<Data>>(options: VerifyOptions & { message: Message<T>, format: 'binary' }): Promise<VerifyMessageResult<
   T extends WebStream<Data> ? WebStream<Uint8Array> :
-  T extends NodeWebStream<Data> ? NodeWebStream<Uint8Array> :
   Uint8Array
 >>;
 export function verify<T extends MaybeStream<Data>>(options: VerifyOptions & { message: Message<T> }): Promise<VerifyMessageResult<
   T extends WebStream<Data> ? WebStream<string> :
-  T extends NodeWebStream<Data> ? NodeWebStream<string> :
   string
 >>;
 

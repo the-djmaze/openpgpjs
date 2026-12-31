@@ -57,8 +57,6 @@ export function isString(data: unknown) {
   return typeof data === 'string' || data instanceof String;
 }
 
-export const nodeRequire = createRequire(import.meta.url);
-
 export function isArray(data: unknown) {
   return data instanceof Array;
 }
@@ -484,34 +482,12 @@ export const cryptoProviders = {
     }
     return webCrypto;
   },
-  /**
-   * Get native Node.js crypto api.
-   * @returns The crypto module or 'undefined'.
-   */
-  getNodeCrypto() {
-    return nodeRequire('crypto') as typeof import('node:crypto');
-  }
 };
-
-export function getNodeZlib() {
-  return nodeRequire('zlib');
-}
-
-/**
- * Get native Node.js Buffer constructor
- * @returns The Buffer constructor or 'undefined'.
- */
-export function getNodeBuffer(): typeof import('node:buffer').Buffer | undefined {
-  return (nodeRequire('buffer') || {}).Buffer;
-}
 
 export function getHardwareConcurrency() {
   if (typeof navigator !== 'undefined') {
     return navigator.hardwareConcurrency || 1;
   }
-
-  const os = nodeRequire('os') as typeof import('node:os'); // Assume we're on Node.js.
-  return os.cpus().length;
 }
 
 /**
