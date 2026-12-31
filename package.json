@@ -1,7 +1,7 @@
 {
   "name": "openpgp",
   "description": "OpenPGP.js is a Javascript implementation of the OpenPGP protocol. This is defined in RFC 4880.",
-  "version": "6.3.1",
+  "version": "6.4.0-sm",
   "license": "LGPL-3.0+",
   "homepage": "https://openpgpjs.org/",
   "engines": {
@@ -87,7 +87,7 @@
     "@openpgp/tweetnacl": "^1.0.4-2",
     "@openpgp/unbzip2-stream": "^2.1.0",
     "@openpgp/web-stream-tools": "~0.3.1",
-    "@rollup/plugin-alias": "^6.0.0",
+    "@rollup/plugin-alias": "^6.1.0",
     "@rollup/plugin-commonjs": "^29.0.3",
     "@rollup/plugin-node-resolve": "^16.0.3",
     "@rollup/plugin-replace": "^6.0.3",
@@ -138,7 +138,9 @@
   "overrides": {
     "@web/dev-server-core": "1.0.1",
     "@web/test-runner-core": "1.0.0",
-    "better-docs": { "typescript": "$typescript" }
+    "better-docs": {
+      "typescript": "$typescript"
+    }
   },
   "repository": {
     "type": "git",
