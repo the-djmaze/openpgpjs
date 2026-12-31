@@ -1,3 +1,5 @@
+/** @access public */
+
 // This library is free software; you can redistribute it and/or
 // modify it under the terms of the GNU Lesser General Public
 // License as published by the Free Software Foundation; either
@@ -12,10 +14,10 @@
 // License along with this library; if not, write to the Free Software
 // Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301  USA
 
-import { armor } from '../encoding/armor';
-import defaultConfig from '../config';
-import enums from '../enums';
-import Key from './key';
+import { armor } from '../encoding/armor.js';
+import defaultConfig from '../config.ts';
+import enums from '../enums.ts';
+import Key from './key.js';
 
 /**
  * Class that represents an OpenPGP Public Key
@@ -61,7 +63,9 @@ class PublicKey extends Key {
    * @returns {ReadableStream<String>} ASCII armor.
    */
   armor(config = defaultConfig) {
-    return armor(enums.armor.publicKey, this.toPacketList().write(), undefined, undefined, undefined, config);
+    // An ASCII-armored Transferable Public Key packet sequence of a v6 key MUST NOT contain a CRC24 footer.
+    const emitChecksum = this.keyPacket.version !== 6;
+    return armor(enums.armor.publicKey, this.toPacketList().write(), undefined, undefined, undefined, emitChecksum, config);
   }
 }
 

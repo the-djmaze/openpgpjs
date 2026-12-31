@@ -18,12 +18,13 @@
 /**
  * @fileoverview ElGamal implementation
  * @module crypto/public_key/elgamal
- * @private
+ * @access private
  */
+import { getRandomBigInteger } from '../random.js';
+import { emeEncode, emeDecode } from '../pkcs1.js';
+import { bigIntToUint8Array, bitLength, byteLength, mod, modExp, modInv, uint8ArrayToBigInt } from '../biginteger.ts';
 
-import util from '../../util';
-import { getRandomBigInteger } from '../random';
-import { emeEncode, emeDecode } from '../pkcs1';
+const _1n = BigInt(1);
 
 /**
  * ElGamal Encryption function
@@ -35,21 +36,21 @@ import { emeEncode, emeDecode } from '../pkcs1';
  * @returns {Promise<{ c1: Uint8Array, c2: Uint8Array }>}
  * @async
  */
+// eslint-disable-next-line @typescript-eslint/require-await
 export async function encrypt(data, p, g, y) {
-  const BigInteger = await util.getBigInteger();
-  p = new BigInteger(p);
-  g = new BigInteger(g);
-  y = new BigInteger(y);
+  p = uint8ArrayToBigInt(p);
+  g = uint8ArrayToBigInt(g);
+  y = uint8ArrayToBigInt(y);
 
-  const padded = emeEncode(data, p.byteLength());
-  const m = new BigInteger(padded);
+  const padded = emeEncode(data, byteLength(p));
+  const m = uint8ArrayToBigInt(padded);
 
   // OpenPGP uses a "special" version of ElGamal where g is generator of the full group Z/pZ*
   // hence g has order p-1, and to avoid that k = 0 mod p-1, we need to pick k in [1, p-2]
-  const k = await getRandomBigInteger(new BigInteger(1), p.dec());
+  const k = getRandomBigInteger(_1n, p - _1n);
   return {
-    c1: g.modExp(k, p).toUint8Array(),
-    c2: y.modExp(k, p).imul(m).imod(p).toUint8Array()
+    c1: bigIntToUint8Array(modExp(g, k, p)),
+    c2: bigIntToUint8Array(mod(modExp(y, k, p) * m, p))
   };
 }
 
@@ -65,42 +66,41 @@ export async function encrypt(data, p, g, y) {
  * @throws {Error} on decryption error, unless `randomPayload` is given
  * @async
  */
+// eslint-disable-next-line @typescript-eslint/require-await
 export async function decrypt(c1, c2, p, x, randomPayload) {
-  const BigInteger = await util.getBigInteger();
-  c1 = new BigInteger(c1);
-  c2 = new BigInteger(c2);
-  p = new BigInteger(p);
-  x = new BigInteger(x);
+  c1 = uint8ArrayToBigInt(c1);
+  c2 = uint8ArrayToBigInt(c2);
+  p = uint8ArrayToBigInt(p);
+  x = uint8ArrayToBigInt(x);
 
-  const padded = c1.modExp(x, p).modInv(p).imul(c2).imod(p);
-  return emeDecode(padded.toUint8Array('be', p.byteLength()), randomPayload);
+  const padded = mod(modInv(modExp(c1, x, p), p) * c2, p);
+  return emeDecode(bigIntToUint8Array(padded, 'be', byteLength(p)), randomPayload);
 }
 
 /**
  * Validate ElGamal parameters
- * @param {Uint8Array} p - ElGamal prime
- * @param {Uint8Array} g - ElGamal group generator
- * @param {Uint8Array} y - ElGamal public key
- * @param {Uint8Array} x - ElGamal private exponent
+ * @param {Uint8Array} pBytes - ElGamal prime
+ * @param {Uint8Array} gBytes - ElGamal group generator
+ * @param {Uint8Array} yBytes - ElGamal public key
+ * @param {Uint8Array} xBytes - ElGamal private exponent
  * @returns {Promise<Boolean>} Whether params are valid.
  * @async
  */
-export async function validateParams(p, g, y, x) {
-  const BigInteger = await util.getBigInteger();
-  p = new BigInteger(p);
-  g = new BigInteger(g);
-  y = new BigInteger(y);
+// eslint-disable-next-line @typescript-eslint/require-await
+export async function validateParams(pBytes, gBytes, yBytes, xBytes) {
+  const p = uint8ArrayToBigInt(pBytes);
+  const g = uint8ArrayToBigInt(gBytes);
+  const y = uint8ArrayToBigInt(yBytes);
 
-  const one = new BigInteger(1);
   // Check that 1 < g < p
-  if (g.lte(one) || g.gte(p)) {
+  if (g <= _1n || g >= p) {
     return false;
   }
 
   // Expect p-1 to be large
-  const pSize = new BigInteger(p.bitLength());
-  const n1023 = new BigInteger(1023);
-  if (pSize.lt(n1023)) {
+  const pSize = BigInt(bitLength(p));
+  const _1023n = BigInt(1023);
+  if (pSize < _1023n) {
     return false;
   }
 
@@ -108,7 +108,7 @@ export async function validateParams(p, g, y, x) {
    * g should have order p-1
    * Check that g ** (p-1) = 1 mod p
    */
-  if (!g.modExp(p.dec(), p).isOne()) {
+  if (modExp(g, p - _1n, p) !== _1n) {
     return false;
   }
 
@@ -119,14 +119,15 @@ export async function validateParams(p, g, y, x) {
    * We just check g**i != 1 for all i up to a threshold
    */
   let res = g;
-  const i = new BigInteger(1);
-  const threshold = new BigInteger(2).leftShift(new BigInteger(17)); // we want order > threshold
-  while (i.lt(threshold)) {
-    res = res.mul(g).imod(p);
-    if (res.isOne()) {
+  let i = BigInt(1);
+  const _2n = BigInt(2);
+  const threshold = _2n << BigInt(17); // we want order > threshold
+  while (i < threshold) {
+    res = mod(res * g, p);
+    if (res === _1n) {
       return false;
     }
-    i.iinc();
+    i++;
   }
 
   /**
@@ -135,11 +136,10 @@ export async function validateParams(p, g, y, x) {
    *
    * Blinded exponentiation computes g**{r(p-1) + x} to compare to y
    */
-  x = new BigInteger(x);
-  const two = new BigInteger(2);
-  const r = await getRandomBigInteger(two.leftShift(pSize.dec()), two.leftShift(pSize)); // draw r of same size as p-1
-  const rqx = p.dec().imul(r).iadd(x);
-  if (!y.equal(g.modExp(rqx, p))) {
+  const x = uint8ArrayToBigInt(xBytes);
+  const r = getRandomBigInteger(_2n << (pSize - _1n), _2n << pSize); // draw r of same size as p-1
+  const rqx = (p - _1n) * r + x;
+  if (y !== modExp(g, rqx, p)) {
     return false;
   }
 

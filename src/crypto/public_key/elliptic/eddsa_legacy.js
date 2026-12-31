@@ -19,16 +19,13 @@
  * @fileoverview Implementation of legacy EdDSA following RFC4880bis-03 for OpenPGP.
  * This key type has been deprecated by the crypto-refresh RFC.
  * @module crypto/public_key/elliptic/eddsa_legacy
- * @private
+ * @access private
  */
 
-import sha512 from 'hash.js/lib/hash/sha/512';
-import nacl from '@openpgp/tweetnacl/nacl-fast-light';
-import util from '../../../util';
-import enums from '../../../enums';
-import hash from '../../hash';
-
-nacl.hash = bytes => new Uint8Array(sha512().update(bytes).digest());
+import { concatUint8Array } from '../../../util.ts';
+import enums from '../../../enums.ts';
+import { CurveWithOID, checkPublicPointEnconding } from './oid_curves.js';
+import { sign as eddsaSign, verify as eddsaVerify, validateParams as eddsaValidateParams } from './eddsa.js';
 
 /**
  * Sign a message using the provided legacy EdDSA key
@@ -45,12 +42,9 @@ nacl.hash = bytes => new Uint8Array(sha512().update(bytes).digest());
  * @async
  */
 export async function sign(oid, hashAlgo, message, publicKey, privateKey, hashed) {
-  if (hash.getHashByteLength(hashAlgo) < hash.getHashByteLength(enums.hash.sha256)) {
-    // see https://tools.ietf.org/id/draft-ietf-openpgp-rfc4880bis-10.html#section-15-7.2
-    throw new Error('Hash algorithm too weak for EdDSA.');
-  }
-  const secretKey = util.concatUint8Array([privateKey, publicKey.subarray(1)]);
-  const signature = nacl.sign.detached(hashed, secretKey);
+  const curve = new CurveWithOID(oid);
+  checkPublicPointEnconding(curve, publicKey);
+  const { RS: signature } = await eddsaSign(enums.publicKey.ed25519, hashAlgo, message, publicKey.subarray(1), privateKey, hashed);
   // EdDSA signature params are returned in little-endian format
   return {
     r: signature.subarray(0, 32),
@@ -70,12 +64,12 @@ export async function sign(oid, hashAlgo, message, publicKey, privateKey, hashed
  * @returns {Boolean}
  * @async
  */
+// eslint-disable-next-line @typescript-eslint/require-await
 export async function verify(oid, hashAlgo, { r, s }, m, publicKey, hashed) {
-  if (hash.getHashByteLength(hashAlgo) < hash.getHashByteLength(enums.hash.sha256)) {
-    throw new Error('Hash algorithm too weak for EdDSA.');
-  }
-  const signature = util.concatUint8Array([r, s]);
-  return nacl.sign.detached.verify(hashed, signature, publicKey.subarray(1));
+  const curve = new CurveWithOID(oid);
+  checkPublicPointEnconding(curve, publicKey);
+  const RS = concatUint8Array([r, s]);
+  return eddsaVerify(enums.publicKey.ed25519, hashAlgo, { RS }, m, publicKey.subarray(1), hashed);
 }
 /**
  * Validate legacy EdDSA parameters
@@ -87,16 +81,13 @@ export async function verify(oid, hashAlgo, { r, s }, m, publicKey, hashed) {
  */
 export async function validateParams(oid, Q, k) {
   // Check whether the given curve is supported
-  if (oid.getName() !== 'ed25519') {
+  if (oid.getName() !== enums.curve.ed25519Legacy) {
     return false;
   }
 
-  /**
-   * Derive public point Q' = dG from private key
-   * and expect Q == Q'
-   */
-  const { publicKey } = nacl.sign.keyPair.fromSeed(k);
-  const dG = new Uint8Array([0x40, ...publicKey]); // Add public key prefix
-  return util.equalsUint8Array(Q, dG);
-
+  // First byte is relevant for encoding purposes only
+  if (Q.length < 1 || Q[0] !== 0x40) {
+    return false;
+  }
+  return eddsaValidateParams(enums.publicKey.ed25519, Q.subarray(1), k);
 }

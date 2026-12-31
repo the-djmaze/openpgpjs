@@ -1,19 +1,48 @@
 /* eslint-disable max-lines */
-const stream = require('@openpgp/web-stream-tools');
-const stub = require('sinon/lib/sinon/stub');
-const { use: chaiUse, expect } = require('chai');
-chaiUse(require('chai-as-promised'));
+import * as stream from '@openpgp/web-stream-tools';
+import sinon from 'sinon';
+import { use as chaiUse, expect } from 'chai';
+import chaiAsPromised from 'chai-as-promised'; // eslint-disable-line import-x/newline-after-import
+chaiUse(chaiAsPromised);
 
-const openpgp = typeof window !== 'undefined' && window.openpgp ? window.openpgp : require('../..');
-const random = require('../../src/crypto/random');
-const util = require('../../src/util');
+import openpgp from '../initOpenpgp.js';
+import * as random from '../../src/crypto/random.js';
+import * as util from '../../src/util.ts';
 
-const input = require('./testInputs');
-
-const useNativeStream = (() => { try { new global.ReadableStream(); return true; } catch (e) { return false; } })(); // eslint-disable-line no-new
-const NodeReadableStream = useNativeStream ? undefined : require('stream').Readable;
+import * as input from './testInputs.js';
 
 const detectNode = () => typeof globalThis.process === 'object' && typeof globalThis.process.versions === 'object';
+
+function getLargeDataStream() {
+  const dataChunks = [];
+  let dataArrived;
+  let canceled = false;
+  let i = 0;
+  const dataArrivedPromise = new Promise(resolve => {
+    dataArrived = resolve;
+  });
+  const expectedType = 'web';
+  const dataStream = new globalThis.ReadableStream({
+    async pull(controller) {
+      await new Promise(setTimeout);
+      if (i < (expectedType === 'web' ? 100 : 500)) {
+        i++;
+        if (i === 4) await dataArrivedPromise;
+        const randomBytes = random.getRandomBytes(1024);
+        controller.enqueue(randomBytes);
+        dataChunks.push(randomBytes);
+      } else {
+        controller.close();
+      }
+    },
+    cancel() {
+      canceled = true;
+    }
+  }, new ByteLengthQueuingStrategy({
+    highWaterMark: 1024
+  }));
+  return { dataStream, dataChunks, dataArrived, isCanceled: () => canceled, expectedType };
+}
 
 const pub_key = [
   '-----BEGIN PGP PUBLIC KEY BLOCK-----',
@@ -168,27 +197,14 @@ const xPass = 'sun';
 
 let privKey;
 let pubKey;
-let plaintext;
-let data;
-let i;
-let canceled;
-let expectedType;
-let dataArrived;
 
 function tests() {
   it('Encrypt small message', async function() {
-    dataArrived(); // Do not wait until data arrived.
-    const data = global.ReadableStream ? new global.ReadableStream({
+    const data = new globalThis.ReadableStream({
       start(controller) {
         controller.enqueue(util.stringToUint8Array('hello '));
         controller.enqueue(util.stringToUint8Array('world'));
         controller.close();
-      }
-    }) : new NodeReadableStream({
-      read() {
-        this.push(util.stringToUint8Array('hello '));
-        this.push(util.stringToUint8Array('world'));
-        this.push(null);
       }
     });
     const encrypted = await openpgp.encrypt({
@@ -205,8 +221,9 @@ function tests() {
   });
 
   it('Encrypt larger message', async function() {
+    const { dataStream, dataChunks, dataArrived } = getLargeDataStream();
     const encrypted = await openpgp.encrypt({
-      message: await openpgp.createMessage({ binary: data }),
+      message: await openpgp.createMessage({ binary: dataStream }),
       passwords: ['test']
     });
     const reader = stream.getReader(encrypted);
@@ -220,12 +237,13 @@ function tests() {
       message,
       format: 'binary'
     });
-    expect(decrypted.data).to.deep.equal(util.concatUint8Array(plaintext));
+    expect(decrypted.data).to.deep.equal(util.concatUint8Array(dataChunks));
   });
 
   it('Input stream should be canceled when canceling encrypted stream', async function() {
+    const { dataStream, isCanceled, dataArrived } = getLargeDataStream();
     const encrypted = await openpgp.encrypt({
-      message: await openpgp.createMessage({ binary: data }),
+      message: await openpgp.createMessage({ binary: dataStream }),
       passwords: ['test']
     });
     const reader = stream.getReader(encrypted);
@@ -233,12 +251,14 @@ function tests() {
     dataArrived();
     reader.releaseLock();
     await stream.cancel(encrypted);
-    expect(canceled).to.be.true;
+    expect(isCanceled()).to.be.true;
   });
 
   it('Sign: Input stream should be canceled when canceling encrypted stream', async function() {
+    const { dataStream, isCanceled, dataArrived } = getLargeDataStream();
+
     const signed = await openpgp.sign({
-      message: await openpgp.createMessage({ binary: data }),
+      message: await openpgp.createMessage({ binary: dataStream }),
       signingKeys: privKey,
       config: { minRSABits: 1024 }
     });
@@ -247,21 +267,23 @@ function tests() {
     dataArrived();
     reader.releaseLock();
     await stream.cancel(signed);
-    expect(canceled).to.be.true;
+    expect(isCanceled()).to.be.true;
   });
 
   it('Encrypt and decrypt larger message roundtrip', async function() {
+    const { dataStream, dataArrived, dataChunks, expectedType } = getLargeDataStream();
+
     const aeadProtectValue = openpgp.config.aeadProtect;
     openpgp.config.aeadProtect = false;
     const encrypted = await openpgp.encrypt({
-      message: await openpgp.createMessage({ binary: data }),
+      message: await openpgp.createMessage({ binary: dataStream }),
       passwords: ['test'],
       format: 'binary'
     });
     expect(stream.isStream(encrypted)).to.equal(expectedType);
 
     const message = await openpgp.readMessage({ binaryMessage: encrypted });
-    setTimeout(dataArrived, 3000); // Do not wait until data arrived, but wait a bit to check that it doesn't arrive early.
+    setTimeout(() => dataArrived(), 3000); // Do not wait until data arrived, but wait a bit to check that it doesn't arrive early.
     const decrypted = await openpgp.decrypt({
       passwords: ['test'],
       message,
@@ -269,20 +291,22 @@ function tests() {
     });
     expect(stream.isStream(decrypted.data)).to.equal(expectedType);
     const reader = stream.getReader(decrypted.data);
-    expect(await reader.peekBytes(1024)).to.deep.equal(plaintext[0]);
-    if (i <= 10) throw new Error('Data arrived early.');
-    expect(await reader.readToEnd()).to.deep.equal(util.concatUint8Array(plaintext));
+    expect(await reader.peekBytes(1024)).to.deep.equal(dataChunks[0]);
+    if (dataChunks.length <= 10) throw new Error('Data arrived early.');
+    expect(await reader.readToEnd()).to.deep.equal(util.concatUint8Array(dataChunks));
     openpgp.config.aeadProtect = aeadProtectValue;
   });
 
   it('Encrypt and decrypt larger message roundtrip (allowUnauthenticatedStream=true)', async function() {
+    const { dataStream, expectedType, dataChunks, dataArrived } = getLargeDataStream();
+
     const aeadProtectValue = openpgp.config.aeadProtect;
     const allowUnauthenticatedStreamValue = openpgp.config.allowUnauthenticatedStream;
     openpgp.config.aeadProtect = false;
     openpgp.config.allowUnauthenticatedStream = true;
     try {
       const encrypted = await openpgp.encrypt({
-        message: await openpgp.createMessage({ binary: data }),
+        message: await openpgp.createMessage({ binary: dataStream }),
         passwords: ['test'],
         format: 'binary'
       });
@@ -297,9 +321,9 @@ function tests() {
       expect(stream.isStream(decrypted.data)).to.equal(expectedType);
       expect(stream.isStream(decrypted.signatures)).to.be.false;
       const reader = stream.getReader(decrypted.data);
-      expect(await reader.peekBytes(1024)).to.deep.equal(plaintext[0]);
+      expect(await reader.peekBytes(1024)).to.deep.equal(dataChunks[0]);
       dataArrived();
-      expect(await reader.readToEnd()).to.deep.equal(util.concatUint8Array(plaintext));
+      expect(await reader.readToEnd()).to.deep.equal(util.concatUint8Array(dataChunks));
       expect(decrypted.signatures).to.exist.and.have.length(0);
     } finally {
       openpgp.config.aeadProtect = aeadProtectValue;
@@ -308,11 +332,13 @@ function tests() {
   });
 
   it('Encrypt and decrypt larger message roundtrip using public keys (allowUnauthenticatedStream=true)', async function() {
+    const { dataStream, expectedType, dataChunks, dataArrived } = getLargeDataStream();
+
     const allowUnauthenticatedStreamValue = openpgp.config.allowUnauthenticatedStream;
     openpgp.config.allowUnauthenticatedStream = true;
     try {
       const encrypted = await openpgp.encrypt({
-        message: await openpgp.createMessage({ binary: data }),
+        message: await openpgp.createMessage({ binary: dataStream }),
         encryptionKeys: pubKey,
         signingKeys: privKey,
         format: 'binary',
@@ -329,15 +355,17 @@ function tests() {
       });
       expect(stream.isStream(decrypted.data)).to.equal(expectedType);
       const reader = stream.getReader(decrypted.data);
-      expect(await reader.peekBytes(1024)).to.deep.equal(plaintext[0]);
+      expect(await reader.peekBytes(1024)).to.deep.equal(dataChunks[0]);
       dataArrived();
-      expect(await reader.readToEnd()).to.deep.equal(util.concatUint8Array(plaintext));
+      expect(await reader.readToEnd()).to.deep.equal(util.concatUint8Array(dataChunks));
     } finally {
       openpgp.config.allowUnauthenticatedStream = allowUnauthenticatedStreamValue;
     }
   });
 
   it('Encrypt and decrypt larger message roundtrip using curve x25519 (allowUnauthenticatedStream=true)', async function() {
+    const { dataStream, expectedType, dataChunks, dataArrived } = getLargeDataStream();
+
     const allowUnauthenticatedStreamValue = openpgp.config.allowUnauthenticatedStream;
     openpgp.config.allowUnauthenticatedStream = true;
     const pub = await openpgp.readKey({ armoredKey: xPub });
@@ -348,7 +376,7 @@ function tests() {
 
     try {
       const encrypted = await openpgp.encrypt({
-        message: await openpgp.createMessage({ binary: data }),
+        message: await openpgp.createMessage({ binary: dataStream }),
         encryptionKeys: pub,
         signingKeys: priv,
         format: 'binary'
@@ -364,15 +392,17 @@ function tests() {
       });
       expect(stream.isStream(decrypted.data)).to.equal(expectedType);
       const reader = stream.getReader(decrypted.data);
-      expect(await reader.peekBytes(1024)).to.deep.equal(plaintext[0]);
+      expect(await reader.peekBytes(1024)).to.deep.equal(dataChunks[0]);
       dataArrived();
-      expect(await reader.readToEnd()).to.deep.equal(util.concatUint8Array(plaintext));
+      expect(await reader.readToEnd()).to.deep.equal(util.concatUint8Array(dataChunks));
     } finally {
       openpgp.config.allowUnauthenticatedStream = allowUnauthenticatedStreamValue;
     }
   });
 
   it('Encrypt and decrypt larger message roundtrip using curve brainpool (allowUnauthenticatedStream=true)', async function() {
+    const { dataStream, expectedType, dataChunks, dataArrived } = getLargeDataStream();
+
     const allowUnauthenticatedStreamValue = openpgp.config.allowUnauthenticatedStream;
     openpgp.config.allowUnauthenticatedStream = true;
     const pub = await openpgp.readKey({ armoredKey: brainpoolPub });
@@ -384,7 +414,7 @@ function tests() {
     try {
       const config = { rejectCurves: new Set() };
       const encrypted = await openpgp.encrypt({
-        message: await openpgp.createMessage({ binary: data }),
+        message: await openpgp.createMessage({ binary: dataStream }),
         encryptionKeys: pub,
         signingKeys: priv,
         format: 'binary',
@@ -402,30 +432,31 @@ function tests() {
       });
       expect(stream.isStream(decrypted.data)).to.equal(expectedType);
       const reader = stream.getReader(decrypted.data);
-      expect(await reader.peekBytes(1024)).to.deep.equal(plaintext[0]);
+      expect(await reader.peekBytes(1024)).to.deep.equal(dataChunks[0]);
       dataArrived();
-      expect(await reader.readToEnd()).to.deep.equal(util.concatUint8Array(plaintext));
+      expect(await reader.readToEnd()).to.deep.equal(util.concatUint8Array(dataChunks));
     } finally {
       openpgp.config.allowUnauthenticatedStream = allowUnauthenticatedStreamValue;
     }
   });
 
-  it('Detect MDC modifications (allowUnauthenticatedStream=true)', async function() {
+  it('Detect modification (allowUnauthenticatedStream=true)', async function() {
+    const { dataStream, expectedType, dataChunks, dataArrived } = getLargeDataStream();
+
     const aeadProtectValue = openpgp.config.aeadProtect;
     openpgp.config.aeadProtect = false;
     const allowUnauthenticatedStreamValue = openpgp.config.allowUnauthenticatedStream;
     openpgp.config.allowUnauthenticatedStream = true;
     try {
       const encrypted = await openpgp.encrypt({
-        message: await openpgp.createMessage({ binary: data, filename: 'msg.bin' }),
+        message: await openpgp.createMessage({ binary: dataStream, filename: 'msg.bin' }),
         passwords: ['test']
       });
       expect(stream.isStream(encrypted)).to.equal(expectedType);
 
       const message = await openpgp.readMessage({
-        armoredMessage: stream[expectedType === 'node' ? 'webToNode' : global.ReadableStream === stream.ReadableStream ? 'toStream' : 'toNativeReadable'](stream.transform(encrypted, value => {
+        armoredMessage: stream.toStream(stream.transform(encrypted, value => {
           value += '';
-          if (value === '=' || value.length === 5) return; // Remove checksum
           const newlineIndex = value.indexOf('\n', 500);
           if (value.length > 1000) return value.slice(0, newlineIndex - 1) + (value[newlineIndex - 1] === 'a' ? 'b' : 'a') + value.slice(newlineIndex);
           return value;
@@ -438,7 +469,7 @@ function tests() {
       });
       expect(stream.isStream(decrypted.data)).to.equal(expectedType);
       const reader = stream.getReader(decrypted.data);
-      expect(await reader.peekBytes(1024)).not.to.deep.equal(plaintext[0]);
+      expect(await reader.peekBytes(1024)).not.to.deep.equal(dataChunks[0]);
       dataArrived();
       await expect(reader.readToEnd()).to.be.rejectedWith('Modification detected.');
       expect(decrypted.signatures).to.exist.and.have.length(0);
@@ -448,12 +479,14 @@ function tests() {
     }
   });
 
-  it('Detect armor checksum error (allowUnauthenticatedStream=true)', async function() {
+  it('Detect modification when not passing public keys (allowUnauthenticatedStream=true)', async function() {
+    const { dataStream, expectedType, dataChunks, dataArrived } = getLargeDataStream();
+
     const allowUnauthenticatedStreamValue = openpgp.config.allowUnauthenticatedStream;
     openpgp.config.allowUnauthenticatedStream = true;
     try {
       const encrypted = await openpgp.encrypt({
-        message: await openpgp.createMessage({ binary: data }),
+        message: await openpgp.createMessage({ binary: dataStream }),
         encryptionKeys: pubKey,
         signingKeys: privKey,
         config: { minRSABits: 1024 }
@@ -461,44 +494,7 @@ function tests() {
       expect(stream.isStream(encrypted)).to.equal(expectedType);
 
       const message = await openpgp.readMessage({
-        armoredMessage: stream[expectedType === 'node' ? 'webToNode' : global.ReadableStream === stream.ReadableStream ? 'toStream' : 'toNativeReadable'](stream.transform(encrypted, value => {
-          value += '';
-          const newlineIndex = value.indexOf('\n', 500);
-          if (value.length > 1000) return value.slice(0, newlineIndex - 1) + (value[newlineIndex - 1] === 'a' ? 'b' : 'a') + value.slice(newlineIndex);
-          return value;
-        }), { encoding: 'utf8' })
-      });
-      const decrypted = await openpgp.decrypt({
-        verificationKeys: pubKey,
-        decryptionKeys: privKey,
-        message,
-        format: 'binary'
-      });
-      expect(stream.isStream(decrypted.data)).to.equal(expectedType);
-      const reader = stream.getReader(decrypted.data);
-      expect(await reader.peekBytes(1024)).not.to.deep.equal(plaintext[0]);
-      dataArrived();
-      await expect(reader.readToEnd()).to.be.rejectedWith('Ascii armor integrity check failed');
-      expect(decrypted.signatures).to.exist.and.have.length(1);
-    } finally {
-      openpgp.config.allowUnauthenticatedStream = allowUnauthenticatedStreamValue;
-    }
-  });
-
-  it('Detect armor checksum error when not passing public keys (allowUnauthenticatedStream=true)', async function() {
-    const allowUnauthenticatedStreamValue = openpgp.config.allowUnauthenticatedStream;
-    openpgp.config.allowUnauthenticatedStream = true;
-    try {
-      const encrypted = await openpgp.encrypt({
-        message: await openpgp.createMessage({ binary: data }),
-        encryptionKeys: pubKey,
-        signingKeys: privKey,
-        config: { minRSABits: 1024 }
-      });
-      expect(stream.isStream(encrypted)).to.equal(expectedType);
-
-      const message = await openpgp.readMessage({
-        armoredMessage: stream[expectedType === 'node' ? 'webToNode' : global.ReadableStream === stream.ReadableStream ? 'toStream' : 'toNativeReadable'](stream.transform(encrypted, value => {
+        armoredMessage: stream.toStream(stream.transform(encrypted, value => {
           value += '';
           const newlineIndex = value.indexOf('\n', 500);
           if (value.length > 1000) return value.slice(0, newlineIndex - 1) + (value[newlineIndex - 1] === 'a' ? 'b' : 'a') + value.slice(newlineIndex);
@@ -512,9 +508,9 @@ function tests() {
       });
       expect(stream.isStream(decrypted.data)).to.equal(expectedType);
       const reader = stream.getReader(decrypted.data);
-      expect(await reader.peekBytes(1024)).not.to.deep.equal(plaintext[0]);
+      expect(await reader.peekBytes(1024)).not.to.deep.equal(dataChunks[0]);
       dataArrived();
-      await expect(reader.readToEnd()).to.be.rejectedWith('Ascii armor integrity check failed');
+      await expect(reader.readToEnd()).to.be.rejectedWith('Modification detected.');
       expect(decrypted.signatures).to.exist.and.have.length(1);
       await expect(decrypted.signatures[0].verified).to.be.eventually.rejectedWith(/Could not find signing key/);
     } finally {
@@ -522,16 +518,18 @@ function tests() {
     }
   });
 
-  it('Sign/verify: Detect armor checksum error', async function() {
+  it('Sign/verify: Detect modification', async function() {
+    const { dataStream, expectedType, dataChunks, dataArrived } = getLargeDataStream();
+
     const signed = await openpgp.sign({
-      message: await openpgp.createMessage({ binary: data }),
+      message: await openpgp.createMessage({ binary: dataStream }),
       signingKeys: privKey,
       config: { minRSABits: 1024 }
     });
     expect(stream.isStream(signed)).to.equal(expectedType);
 
     const message = await openpgp.readMessage({
-      armoredMessage: stream[expectedType === 'node' ? 'webToNode' : global.ReadableStream === stream.ReadableStream ? 'toStream' : 'toNativeReadable'](stream.transform(signed, value => {
+      armoredMessage: stream.toStream(stream.transform(signed, value => {
         value += '';
         const newlineIndex = value.indexOf('\n', 500);
         if (value.length > 1000) return value.slice(0, newlineIndex - 1) + (value[newlineIndex - 1] === 'a' ? 'b' : 'a') + value.slice(newlineIndex);
@@ -546,15 +544,18 @@ function tests() {
     });
     expect(stream.isStream(verified.data)).to.equal(expectedType);
     const reader = stream.getReader(verified.data);
-    expect(await reader.peekBytes(1024)).not.to.deep.equal(plaintext[0]);
+    expect(await reader.peekBytes(1024)).not.to.deep.equal(dataChunks[0]);
     dataArrived();
-    await expect(reader.readToEnd()).to.be.rejectedWith('Ascii armor integrity check failed');
     expect(verified.signatures).to.exist.and.have.length(1);
+    await reader.readToEnd();
+    await expect(verified.signatures[0].verified).to.be.rejectedWith('Signed digest did not match');
   });
 
   it('stream.transformPair()', async function() {
+    const { dataStream, isCanceled, dataArrived } = getLargeDataStream();
+
     dataArrived(); // Do not wait until data arrived.
-    const transformed = stream.transformPair(stream.slice(data, 0, 5000), async (readable, writable) => {
+    const transformed = stream.transformPair(stream.slice(dataStream, 0, 5000), async (readable, writable) => {
       const reader = stream.getReader(readable);
       const writer = stream.getWriter(writable);
       try {
@@ -574,12 +575,14 @@ function tests() {
     await new Promise(resolve => { setTimeout(resolve); });
     await stream.cancel(transformed);
     await new Promise(resolve => { setTimeout(resolve); });
-    expect(canceled).to.be.true;
+    expect(isCanceled()).to.be.true;
   });
 
   it('Sign/verify: Input stream should be canceled when canceling verified stream', async function() {
+    const { dataStream, expectedType, dataChunks, dataArrived, isCanceled } = getLargeDataStream();
+
     const signed = await openpgp.sign({
-      message: await openpgp.createMessage({ binary: data }),
+      message: await openpgp.createMessage({ binary: dataStream }),
       signingKeys: privKey,
       config: { minRSABits: 1024 }
     });
@@ -594,18 +597,20 @@ function tests() {
     });
     expect(stream.isStream(verified.data)).to.equal(expectedType);
     const reader = stream.getReader(verified.data);
-    expect(await reader.readBytes(1024)).to.deep.equal(plaintext[0]);
+    expect(await reader.readBytes(1024)).to.deep.equal(dataChunks[0]);
     dataArrived();
     reader.releaseLock();
     await stream.cancel(verified.data, new Error('canceled by test'));
-    expect(canceled).to.be.true;
+    expect(isCanceled()).to.be.true;
     expect(verified.signatures).to.exist.and.have.length(1);
     await expect(verified.signatures[0].verified).to.be.rejectedWith('canceled');
   });
 
   it("Don't pull entire input stream when we're not pulling encrypted stream", async function() {
+    const { dataStream, expectedType, dataArrived, dataChunks } = getLargeDataStream();
+
     const encrypted = await openpgp.encrypt({
-      message: await openpgp.createMessage({ binary: data }),
+      message: await openpgp.createMessage({ binary: dataStream }),
       passwords: ['test']
     });
     expect(stream.isStream(encrypted)).to.equal(expectedType);
@@ -614,12 +619,14 @@ function tests() {
     expect(await reader.readBytes(1024)).to.match(/^-----BEGIN PGP MESSAGE-----\n/);
     dataArrived();
     await new Promise(resolve => { setTimeout(resolve, 3000); });
-    expect(i).to.be.lessThan(expectedType === 'web' ? 50 : 100);
+    expect(dataChunks.length).to.be.lessThan(expectedType === 'web' ? 50 : 100);
   });
 
   it("Sign: Don't pull entire input stream when we're not pulling signed stream", async function() {
+    const { dataStream, expectedType, dataArrived, dataChunks } = getLargeDataStream();
+
     const signed = await openpgp.sign({
-      message: await openpgp.createMessage({ binary: data }),
+      message: await openpgp.createMessage({ binary: dataStream }),
       signingKeys: privKey,
       config: { minRSABits: 1024 }
     });
@@ -629,12 +636,14 @@ function tests() {
     expect(await reader.readBytes(1024)).to.match(/^-----BEGIN PGP MESSAGE-----\n/);
     dataArrived();
     await new Promise(resolve => { setTimeout(resolve, 3000); });
-    expect(i).to.be.lessThan(expectedType === 'web' ? 50 : 100);
+    expect(dataChunks.length).to.be.lessThan(expectedType === 'web' ? 50 : 100);
   });
 
   it("Sign/verify: Don't pull entire input stream when we're not pulling verified stream", async function() {
+    const { dataStream, expectedType, dataChunks, dataArrived } = getLargeDataStream();
+
     const signed = await openpgp.sign({
-      message: await openpgp.createMessage({ binary: data }),
+      message: await openpgp.createMessage({ binary: dataStream }),
       signingKeys: privKey,
       config: { minRSABits: 1024 }
     });
@@ -647,34 +656,87 @@ function tests() {
     });
     expect(stream.isStream(verified.data)).to.equal(expectedType);
     const reader = stream.getReader(verified.data);
-    expect(await reader.readBytes(1024)).to.deep.equal(plaintext[0]);
+    expect(await reader.readBytes(1024)).to.deep.equal(dataChunks[0]);
     dataArrived();
     await new Promise(resolve => { setTimeout(resolve, 3000); });
-    expect(i).to.be.lessThan(expectedType === 'web' ? 50 : 250);
+    expect(dataChunks.length).to.be.lessThan(expectedType === 'web' ? 50 : 250);
   });
 
-  it('Detached sign small message', async function() {
-    dataArrived(); // Do not wait until data arrived.
-    const data = global.ReadableStream ? new global.ReadableStream({
+  it('Detached sign/verify: support streamed input', async function() {
+    const getDataStream = () => new globalThis.ReadableStream({
       start(controller) {
         controller.enqueue(util.stringToUint8Array('hello '));
         controller.enqueue(util.stringToUint8Array('world'));
         controller.close();
       }
-    }) : new NodeReadableStream({
-      read() {
-        this.push(util.stringToUint8Array('hello '));
-        this.push(util.stringToUint8Array('world'));
-        this.push(null);
+    });
+
+    const signed = await openpgp.sign({
+      message: await openpgp.createMessage({ binary: getDataStream() }),
+      signingKeys: privKey,
+      config: { minRSABits: 1024 },
+      detached: true
+    });
+    const armoredSignature = await stream.readToEnd(signed);
+    const message = await openpgp.createMessage({ binary: getDataStream() });
+    const verified = await openpgp.verify({
+      message,
+      signature: await openpgp.readSignature({ armoredSignature }),
+      verificationKeys: pubKey,
+      format: 'binary',
+      config: { minRSABits: 1024 }
+    });
+    expect(await stream.readToEnd(verified.data)).to.deep.equal(util.stringToUint8Array('hello world'));
+    expect(verified.signatures).to.exist.and.have.length(1);
+    expect(await verified.signatures[0].verified).to.be.true;
+  });
+
+  it('Detached verify: Input stream should be canceled when canceling verified stream', async function() {
+    const { dataStream, expectedType, dataChunks, dataArrived, isCanceled } = getLargeDataStream();
+
+    const armoredSignature = await openpgp.sign({
+      message: await openpgp.createMessage({ binary: util.stringToUint8Array('dummy data') }),
+      signingKeys: privKey,
+      config: { minRSABits: 1024 },
+      detached: true
+    });
+
+    const message = await openpgp.createMessage({ binary: dataStream });
+    const verified = await openpgp.verify({
+      message,
+      signature: await openpgp.readSignature({ armoredSignature }),
+      verificationKeys: pubKey,
+      format: 'binary',
+      config: { minRSABits: 1024 }
+    });
+    expect(stream.isStream(verified.data)).to.equal(expectedType);
+    const reader = stream.getReader(verified.data);
+    expect(await reader.readBytes(1024)).to.deep.equal(dataChunks[0]);
+    dataArrived();
+    reader.releaseLock();
+    await stream.cancel(verified.data, new Error('canceled by test'));
+    expect(isCanceled()).to.be.true;
+    expect(verified.signatures).to.exist.and.have.length(1);
+    await expect(verified.signatures[0].verified).to.be.rejectedWith('canceled');
+  });
+
+
+  it('Detached sign small message', async function() {
+    const data = new globalThis.ReadableStream({
+      start(controller) {
+        controller.enqueue(util.stringToUint8Array('hello '));
+        controller.enqueue(util.stringToUint8Array('world'));
+        controller.close();
       }
     });
+
     const signed = await openpgp.sign({
       message: await openpgp.createMessage({ binary: data }),
       signingKeys: privKey,
       detached: true,
       config: { minRSABits: 1024 }
     });
-    expect(stream.isStream(signed)).to.equal(expectedType);
+    expect(stream.isStream(signed)).to.equal('web');
     const armoredSignature = await stream.readToEnd(signed);
     const signature = await openpgp.readSignature({ armoredSignature });
     const verified = await openpgp.verify({
@@ -689,20 +751,14 @@ function tests() {
   });
 
   it('Detached sign small message using brainpool curve keys', async function() {
-    dataArrived(); // Do not wait until data arrived.
-    const data = global.ReadableStream ? new global.ReadableStream({
+    const data = new globalThis.ReadableStream({
       start(controller) {
         controller.enqueue(util.stringToUint8Array('hello '));
         controller.enqueue(util.stringToUint8Array('world'));
         controller.close();
       }
-    }) : new NodeReadableStream({
-      read() {
-        this.push(util.stringToUint8Array('hello '));
-        this.push(util.stringToUint8Array('world'));
-        this.push(null);
-      }
     });
+
     const pub = await openpgp.readKey({ armoredKey: brainpoolPub });
     const priv = await openpgp.decryptKey({
       privateKey: await openpgp.readKey({ armoredKey: brainpoolPriv }),
@@ -716,7 +772,7 @@ function tests() {
       detached: true,
       config
     });
-    expect(stream.isStream(signed)).to.equal(expectedType);
+    expect(stream.isStream(signed)).to.equal('web');
     const armoredSignature = await stream.readToEnd(signed);
     const signature = await openpgp.readSignature({ armoredSignature });
     const verified = await openpgp.verify({
@@ -731,20 +787,14 @@ function tests() {
   });
 
   it('Detached sign small message using curve25519 keys (legacy format)', async function() {
-    dataArrived(); // Do not wait until data arrived.
-    const data = global.ReadableStream ? new global.ReadableStream({
-      async start(controller) {
+    const data = new globalThis.ReadableStream({
+      start(controller) {
         controller.enqueue(util.stringToUint8Array('hello '));
         controller.enqueue(util.stringToUint8Array('world'));
         controller.close();
       }
-    }) : new NodeReadableStream({
-      read() {
-        this.push(util.stringToUint8Array('hello '));
-        this.push(util.stringToUint8Array('world'));
-        this.push(null);
-      }
     });
+
     const pub = await openpgp.readKey({ armoredKey: xPub });
     const priv = await openpgp.decryptKey({
       privateKey: await openpgp.readKey({ armoredKey: xPriv }),
@@ -756,7 +806,7 @@ function tests() {
       signingKeys: priv,
       detached: true
     });
-    expect(stream.isStream(signed)).to.equal(expectedType);
+    expect(stream.isStream(signed)).to.equal('web');
     const armoredSignature = await stream.readToEnd(signed);
     const signature = await openpgp.readSignature({ armoredSignature });
     const verified = await openpgp.verify({
@@ -770,8 +820,10 @@ function tests() {
   });
 
   it("Detached sign is expected to pull entire input stream when we're not pulling signed stream", async function() {
+    const { dataStream, expectedType, dataArrived, dataChunks } = getLargeDataStream();
+
     const signed = await openpgp.sign({
-      message: await openpgp.createMessage({ binary: data }),
+      message: await openpgp.createMessage({ binary: dataStream }),
       signingKeys: privKey,
       detached: true,
       config: { minRSABits: 1024 }
@@ -780,13 +832,19 @@ function tests() {
     const reader = stream.getReader(signed);
     expect((await reader.readBytes(30)).toString('utf8')).to.equal('-----BEGIN PGP SIGNATURE-----\n');
     dataArrived();
-    await new Promise(resolve => { setTimeout(resolve, 3000); });
-    expect(i).to.equal(expectedType === 'web' ? 100 : 500);
+    const expectedChunks = expectedType === 'web' ? 100 : 500;
+    // poll instead of a fixed delay, as slow CI runners may take longer to pull all chunks
+    for (let i = 0; i < 30 && dataChunks.length < expectedChunks; i++) {
+      await new Promise(resolve => { setTimeout(resolve, 1000); });
+    }
+    expect(dataChunks.length).to.equal(expectedChunks);
   });
 
   it('Detached sign: Input stream should be canceled when canceling signed stream', async function() {
+    const { dataStream, expectedType, dataArrived, isCanceled } = getLargeDataStream();
+
     const signed = await openpgp.sign({
-      message: await openpgp.createMessage({ binary: data }),
+      message: await openpgp.createMessage({ binary: dataStream }),
       signingKeys: privKey,
       detached: true,
       config: { minRSABits: 1024 }
@@ -797,7 +855,7 @@ function tests() {
     dataArrived();
     reader.releaseLock();
     await stream.cancel(signed, new Error('canceled by test'));
-    expect(canceled).to.be.true;
+    expect(isCanceled()).to.be.true;
   });
 
   describe('AEAD', function() {
@@ -816,8 +874,10 @@ function tests() {
 
 
     it('Encrypt and decrypt larger message roundtrip (AEAD)', async function() {
+      const { dataStream, expectedType, dataArrived, dataChunks } = getLargeDataStream();
+
       const encrypted = await openpgp.encrypt({
-        message: await openpgp.createMessage({ binary: data }),
+        message: await openpgp.createMessage({ binary: dataStream }),
         passwords: ['test'],
         format: 'binary'
       });
@@ -831,9 +891,9 @@ function tests() {
       });
       expect(stream.isStream(decrypted.data)).to.equal(expectedType);
       const reader = stream.getReader(decrypted.data);
-      expect(await reader.peekBytes(1024)).to.deep.equal(plaintext[0]);
+      expect(await reader.peekBytes(1024)).to.deep.equal(dataChunks[0]);
       dataArrived();
-      expect(await reader.readToEnd()).to.deep.equal(util.concatUint8Array(plaintext));
+      expect(await reader.readToEnd()).to.deep.equal(util.concatUint8Array(dataChunks));
     });
 
     it('Encrypt and decrypt larger text message roundtrip (AEAD)', async function() {
@@ -841,7 +901,7 @@ function tests() {
 
       const plaintext = [];
       let i = 0;
-      const data = global.ReadableStream ? new global.ReadableStream({
+      const data = new globalThis.ReadableStream({
         async pull(controller) {
           await new Promise(resolve => { setTimeout(resolve, 10); });
           if (i++ < 10) {
@@ -852,52 +912,40 @@ function tests() {
             controller.close();
           }
         }
-      }) : new NodeReadableStream({
-        encoding: 'utf8',
-        async read() {
-          while (true) {
-            await new Promise(resolve => { setTimeout(resolve, 10); });
-            if (i++ < 10) {
-              const randomData = input.createSomeMessage();
-              plaintext.push(randomData);
-              if (!this.push(randomData)) break;
-            } else {
-              return this.push(null);
-            }
-          }
-        }
       });
+
       const encrypted = await openpgp.encrypt({
         message: await openpgp.createMessage({ text: data }),
         passwords: ['test']
       });
-      expect(stream.isStream(encrypted)).to.equal(expectedType);
+      expect(stream.isStream(encrypted)).to.equal('web');
 
       const message = await openpgp.readMessage({ armoredMessage: encrypted });
       const decrypted = await openpgp.decrypt({
         passwords: ['test'],
         message
       });
-      expect(stream.isStream(decrypted.data)).to.equal(expectedType);
+      expect(stream.isStream(decrypted.data)).to.equal('web');
       const reader = stream.getReader(decrypted.data);
       expect((await reader.peekBytes(plaintext[0].length * 4)).toString('utf8').substr(0, plaintext[0].length)).to.equal(plaintext[0]);
-      dataArrived();
       expect((await reader.readToEnd()).toString('utf8')).to.equal(util.concat(plaintext));
 
     });
 
     it("Don't pull entire input stream when we're not pulling decrypted stream (AEAD)", async function() {
       let coresStub;
-      if (detectNode()) {
-        coresStub = stub(require('os'), 'cpus');
-        coresStub.returns(new Array(2));
-        // Object.defineProperty(require('os'), 'cpus', { value: () => [,], configurable: true });
-      } else {
+      if (typeof navigator !== 'undefined') {
         Object.defineProperty(navigator, 'hardwareConcurrency', { value: 1, configurable: true });
+      } else {
+        coresStub = sinon.stub(util.cryptoProviders.nodeRequire('os'), 'cpus');
+        coresStub.returns(new Array(2));
       }
+
+      const { dataStream, expectedType, dataArrived, dataChunks } = getLargeDataStream();
+
       try {
         const encrypted = await openpgp.encrypt({
-          message: await openpgp.createMessage({ binary: data }),
+          message: await openpgp.createMessage({ binary: dataStream }),
           passwords: ['test']
         });
         expect(stream.isStream(encrypted)).to.equal(expectedType);
@@ -909,22 +957,24 @@ function tests() {
         });
         expect(stream.isStream(decrypted.data)).to.equal(expectedType);
         const reader = stream.getReader(decrypted.data);
-        expect(await reader.readBytes(1024)).to.deep.equal(plaintext[0]);
+        expect(await reader.readBytes(1024)).to.deep.equal(dataChunks[0]);
         dataArrived();
         await new Promise(resolve => { setTimeout(resolve, 3000); });
-        expect(i).to.be.lessThan(expectedType === 'web' ? 50 : 300);
+        expect(dataChunks.length).to.be.lessThan(expectedType === 'web' ? 50 : 300);
       } finally {
-        if (detectNode()) {
-          coresStub.restore();
-        } else {
+        if (typeof navigator !== 'undefined') {
           delete navigator.hardwareConcurrency;
+        } else {
+          coresStub.restore();
         }
       }
     });
 
     it('Input stream should be canceled when canceling decrypted stream (AEAD)', async function() {
+      const { dataStream, expectedType, dataChunks, dataArrived, isCanceled } = getLargeDataStream();
+
       const encrypted = await openpgp.encrypt({
-        message: await openpgp.createMessage({ binary: data }),
+        message: await openpgp.createMessage({ binary: dataStream }),
         passwords: ['test']
       });
 
@@ -936,18 +986,18 @@ function tests() {
       });
       expect(stream.isStream(decrypted.data)).to.equal(expectedType);
       const reader = stream.getReader(decrypted.data);
-      expect(await reader.readBytes(1024)).to.deep.equal(plaintext[0]);
+      expect(await reader.readBytes(1024)).to.deep.equal(dataChunks[0]);
       dataArrived();
       reader.releaseLock();
       await stream.cancel(decrypted.data, new Error('canceled by test'));
       await new Promise(setTimeout);
-      expect(canceled).to.be.true;
+      expect(isCanceled()).to.be.true;
     });
   });
 }
 
-module.exports = () => describe('Streaming', function() {
-  let currentTest = 0;
+export default () => describe('Streaming', function() {
+  const needsStreamPolyfills = !globalThis.ReadableStream;
 
   before(async function() {
     pubKey = await openpgp.readKey({ armoredKey: pub_key });
@@ -955,94 +1005,43 @@ module.exports = () => describe('Streaming', function() {
       privateKey: await openpgp.readKey({ armoredKey: priv_key }),
       passphrase: 'hello world'
     });
-
-    await stream.loadStreamsPonyfill();
-  });
-
-  beforeEach(function() {
-    const test = ++currentTest;
-
-    const dataArrivedPromise = new Promise(resolve => {
-      dataArrived = resolve;
-    });
-    plaintext = [];
-    i = 0;
-    canceled = false;
-    data = global.ReadableStream ? new global.ReadableStream({
-      async pull(controller) {
-        await new Promise(setTimeout);
-        if (test === currentTest && i < (expectedType === 'web' ? 100 : 500)) {
-          i++;
-          if (i === 4) await dataArrivedPromise;
-          const randomBytes = random.getRandomBytes(1024);
-          controller.enqueue(randomBytes);
-          plaintext.push(randomBytes);
-        } else {
-          controller.close();
-        }
-      },
-      cancel() {
-        canceled = true;
-      }
-    }, new ByteLengthQueuingStrategy({
-      highWaterMark: 1024
-    })) : new NodeReadableStream({
-      highWaterMark: 1024,
-      async read() {
-        while (true) {
-          await new Promise(setTimeout);
-          if (test === currentTest && i < (expectedType === 'web' ? 100 : 500)) {
-            i++;
-            if (i === 4) await dataArrivedPromise;
-            const randomBytes = random.getRandomBytes(1024);
-            plaintext.push(randomBytes);
-            if (!this.push(randomBytes)) break;
-          } else {
-            return this.push(null);
-          }
-        }
-      },
-      destroy() {
-        canceled = true;
-      }
-    });
-    expectedType = global.ReadableStream ? 'web' : 'node';
   });
 
   tests();
 
-  if (detectNode()) {
-    const fs = require('fs');
+  if (detectNode() && !needsStreamPolyfills) { // ReadableStream polyfills interfere with these tests
+    const fs = util.nodeRequire('fs');
+    const { Readable: NodeReadableStream } = util.nodeRequire('stream');
+    const { fileURLToPath } = util.nodeRequire('url');
+    const __filename = fileURLToPath(import.meta.url);
 
     it('Node: Encrypt and decrypt text message roundtrip', async function() {
-      dataArrived(); // Do not wait until data arrived.
-      const plaintext = fs.readFileSync(__filename.replace('streaming.js', 'openpgp.js'), 'utf8'); // eslint-disable-line no-sync
-      const data = fs.createReadStream(__filename.replace('streaming.js', 'openpgp.js'), { encoding: 'utf8' });
+      const plaintext = fs.readFileSync(__filename.replace('streaming.js', 'openpgp.js'), 'utf8');
+      const data = NodeReadableStream.toWeb(fs.createReadStream(__filename.replace('streaming.js', 'openpgp.js'), { encoding: 'utf8' }));
       const encrypted = await openpgp.encrypt({
         message: await openpgp.createMessage({ text: data }),
         passwords: ['test']
       });
-      expect(stream.isStream(encrypted)).to.equal('node');
+      expect(stream.isStream(encrypted)).to.equal('web');
 
       const message = await openpgp.readMessage({ armoredMessage: encrypted });
       const decrypted = await openpgp.decrypt({
         passwords: ['test'],
         message
       });
-      expect(stream.isStream(decrypted.data)).to.equal('node');
+      expect(stream.isStream(decrypted.data)).to.equal('web');
       expect(await stream.readToEnd(decrypted.data)).to.equal(plaintext);
     });
 
     it('Node: Encrypt and decrypt binary message roundtrip', async function() {
-      dataArrived(); // Do not wait until data arrived.
-      const plaintext = fs.readFileSync(__filename.replace('streaming.js', 'openpgp.js')); // eslint-disable-line no-sync
-      const data = fs.createReadStream(__filename.replace('streaming.js', 'openpgp.js'));
+      const plaintext = fs.readFileSync(__filename.replace('streaming.js', 'openpgp.js'));
+      const data = NodeReadableStream.toWeb(fs.createReadStream(__filename.replace('streaming.js', 'openpgp.js')));
       const encrypted = await openpgp.encrypt({
         message: await openpgp.createMessage({ binary: data }),
         passwords: ['test'],
         format: 'binary'
       });
-      expect(stream.isStream(encrypted)).to.equal('node');
+      expect(stream.isStream(encrypted)).to.equal('web');
 
       const message = await openpgp.readMessage({ binaryMessage: encrypted });
       const decrypted = await openpgp.decrypt({
@@ -1050,7 +1049,7 @@ module.exports = () => describe('Streaming', function() {
         message,
         format: 'binary'
       });
-      expect(stream.isStream(decrypted.data)).to.equal('node');
+      expect(stream.isStream(decrypted.data)).to.equal('web');
       expect(await stream.readToEnd(decrypted.data)).to.deep.equal(plaintext);
     });
   }

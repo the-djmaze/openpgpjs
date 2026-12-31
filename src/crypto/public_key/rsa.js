@@ -18,17 +18,19 @@
 /**
  * @fileoverview RSA implementation
  * @module crypto/public_key/rsa
- * @private
+ * @access private
  */
+import { getRandomBigInteger } from '../random.js';
+import * as util from '../../util.ts';
+import { uint8ArrayToB64, b64ToUint8Array } from '../../encoding/base64.js';
+import { emsaEncode, emeEncode, emeDecode } from '../pkcs1.js';
+import enums from '../../enums.ts';
+import { bigIntToUint8Array, bitLength, byteLength, mod, modExp, modInv, uint8ArrayToBigInt } from '../biginteger.ts';
+import { getHashByteLength } from '../hash/index.js';
 
-import { randomProbablePrime } from './prime';
-import { getRandomBigInteger } from '../random';
-import util from '../../util';
-import { uint8ArrayToB64, b64ToUint8Array } from '../../encoding/base64';
-import { emsaEncode, emeEncode, emeDecode } from '../pkcs1';
-import enums from '../../enums';
-
-const webCrypto = util.getWebCrypto();
+const webCrypto = util.cryptoProviders.getWebCrypto();
+const nodeCrypto = util.cryptoProviders.getNodeCrypto();
+const _1n = BigInt(1);
 
 /** Create signature
  * @param {module:enums.hash} hashAlgo - Hash algorithm
@@ -44,13 +46,20 @@ const webCrypto = util.getWebCrypto();
  * @async
  */
 export async function sign(hashAlgo, data, n, e, d, p, q, u, hashed) {
+  if (getHashByteLength(hashAlgo) >= n.length) {
+    // Throw here instead of `emsaEncode` below, to provide a clearer and consistent error
+    // e.g. if a 512-bit RSA key is used with a SHA-512 digest.
+    // The size limit is actually slightly different but here we only care about throwing
+    // on common key sizes.
+    throw new Error('Digest size cannot exceed key modulus size');
+  }
+
   if (data && !util.isStream(data)) {
-    if (util.getWebCrypto()) {
-      try {
-        return await webSign(enums.read(enums.webHash, hashAlgo), data, n, e, d, p, q, u);
-      } catch (err) {
-        console.error(err);
-      }
+    try {
+      return await webSign(enums.read(enums.webHash, hashAlgo), data, n, e, d, p, q, u);
+    } catch (err) {
+      util.printDebugError(err);
+      return bnSign(hashAlgo, n, d, hashed);
     }
   }
   return bnSign(hashAlgo, n, d, hashed);
@@ -64,17 +73,16 @@ export async function sign(hashAlgo, data, n, e, d, p, q, u, hashed) {
  * @param {Uint8Array} n - RSA public modulus
  * @param {Uint8Array} e - RSA public exponent
  * @param {Uint8Array} hashed - Hashed message
- * @returns {Boolean}
+ * @returns {Promise<Boolean>}
  * @async
  */
 export async function verify(hashAlgo, data, s, n, e, hashed) {
   if (data && !util.isStream(data)) {
-    if (util.getWebCrypto()) {
-      try {
-        return await webVerify(enums.read(enums.webHash, hashAlgo), data, s, n, e);
-      } catch (err) {
-        console.error(err);
-      }
+    try {
+      return await webVerify(enums.read(enums.webHash, hashAlgo), data, s, n, e);
+    } catch (err) {
+      util.printDebugError(err);
+      return bnVerify(hashAlgo, s, n, e, hashed);
     }
   }
   return bnVerify(hashAlgo, s, n, e, hashed);
@@ -88,13 +96,17 @@ export async function verify(hashAlgo, data, s, n, e, hashed) {
  * @returns {Promise<Uint8Array>} RSA Ciphertext.
  * @async
  */
+// eslint-disable-next-line @typescript-eslint/require-await
 export async function encrypt(data, n, e) {
+  if (util.cryptoProviders.getNodeCrypto()) {
+    return nodeEncrypt(data, n, e);
+  }
   return bnEncrypt(data, n, e);
 }
 
 /**
  * Decrypt RSA message
- * @param {Uint8Array} m - Message
+ * @param {Uint8Array} data - encrypted data
  * @param {Uint8Array} n - RSA public modulus
  * @param {Uint8Array} e - RSA public exponent
  * @param {Uint8Array} d - RSA private exponent
@@ -107,84 +119,42 @@ export async function encrypt(data, n, e) {
  * @throws {Error} on decryption error, unless `randomPayload` is given
  * @async
  */
+// eslint-disable-next-line @typescript-eslint/require-await
 export async function decrypt(data, n, e, d, p, q, u, randomPayload) {
+  // Node v22+ no longer supports native NodeCrypto PKCS#1 decryption
   return bnDecrypt(data, n, e, d, p, q, u, randomPayload);
 }
 
 /**
  * Generate a new random private key B bits long with public exponent E.
  *
- * When possible, webCrypto or nodeCrypto is used. Otherwise, primes are generated using
- * 40 rounds of the Miller-Rabin probabilistic random prime generation algorithm.
- * @see module:crypto/public_key/prime
+ * Key generation is only supported via WebCrypto API.
  * @param {Integer} bits - RSA bit length
  * @param {Integer} e - RSA public exponent
- * @returns {{n, e, d,
- *            p, q ,u: Uint8Array}} RSA public modulus, RSA public exponent, RSA private exponent,
+ * @returns {Promise<{n, e, d,
+ *            p, q ,u: Uint8Array}>} RSA public modulus, RSA public exponent, RSA private exponent,
  *                                  RSA private prime p, RSA private prime q, u = p ** -1 mod q
  * @async
  */
 export async function generate(bits, e) {
-  const BigInteger = await util.getBigInteger();
-
-  e = new BigInteger(e);
+  e = BigInt(e);
 
   // Native RSA keygen using Web Crypto
-  if (util.getWebCrypto()) {
-    const keyGenOpt = {
-      name: 'RSASSA-PKCS1-v1_5',
-      modulusLength: bits, // the specified keysize in bits
-      publicExponent: e.toUint8Array(), // take three bytes (max 65537) for exponent
-      hash: {
-        name: 'SHA-1' // not required for actual RSA keys, but for crypto api 'sign' and 'verify'
-      }
-    };
-    const keyPair = await webCrypto.generateKey(keyGenOpt, true, ['sign', 'verify']);
-
-    // export the generated keys as JsonWebKey (JWK)
-    // https://tools.ietf.org/html/draft-ietf-jose-json-web-key-33
-    const jwk = await webCrypto.exportKey('jwk', keyPair.privateKey);
-    // map JWK parameters to corresponding OpenPGP names
-    return {
-      n: b64ToUint8Array(jwk.n),
-      e: e.toUint8Array(),
-      d: b64ToUint8Array(jwk.d),
-      // switch p and q
-      p: b64ToUint8Array(jwk.q),
-      q: b64ToUint8Array(jwk.p),
-      // Since p and q are switched in places, u is the inverse of jwk.q
-      u: b64ToUint8Array(jwk.qi)
-    };
-  }
-
-  // RSA keygen fallback using 40 iterations of the Miller-Rabin test
-  // See https://stackoverflow.com/a/6330138 for justification
-  // Also see section C.3 here: https://nvlpubs.nist.gov/nistpubs/FIPS/NIST
-  let p;
-  let q;
-  let n;
-  do {
-    q = await randomProbablePrime(bits - (bits >> 1), e, 40);
-    p = await randomProbablePrime(bits >> 1, e, 40);
-    n = p.mul(q);
-  } while (n.bitLength() !== bits);
-
-  const phi = p.dec().imul(q.dec());
-
-  if (q.lt(p)) {
-    [p, q] = [q, p];
-  }
-
-  return {
-    n: n.toUint8Array(),
-    e: e.toUint8Array(),
-    d: e.modInv(phi).toUint8Array(),
-    p: p.toUint8Array(),
-    q: q.toUint8Array(),
-    // dp: d.mod(p.subn(1)),
-    // dq: d.mod(q.subn(1)),
-    u: p.modInv(q).toUint8Array()
+  const keyGenOpt = {
+    name: 'RSASSA-PKCS1-v1_5',
+    modulusLength: bits, // the specified keysize in bits
+    publicExponent: bigIntToUint8Array(e), // take three bytes (max 65537) for exponent
+    hash: {
+      name: 'SHA-1' // not required for actual RSA keys, but for crypto api 'sign' and 'verify'
+    }
   };
+  const keyPair = await webCrypto.generateKey(keyGenOpt, true, ['sign', 'verify']);
+
+  // export the generated keys as JsonWebKey (JWK)
+  // https://tools.ietf.org/html/draft-ietf-jose-json-web-key-33
+  const jwk = await webCrypto.exportKey('jwk', keyPair.privateKey);
+  // map JWK parameters to corresponding OpenPGP names
+  return jwkToPrivate(jwk, e);
 }
 
 /**
@@ -198,26 +168,26 @@ export async function generate(bits, e) {
  * @returns {Promise<Boolean>} Whether params are valid.
  * @async
  */
+// eslint-disable-next-line @typescript-eslint/require-await
 export async function validateParams(n, e, d, p, q, u) {
-  const BigInteger = await util.getBigInteger();
-  n = new BigInteger(n);
-  p = new BigInteger(p);
-  q = new BigInteger(q);
+  n = uint8ArrayToBigInt(n);
+  p = uint8ArrayToBigInt(p);
+  q = uint8ArrayToBigInt(q);
 
   // expect pq = n
-  if (!p.mul(q).equal(n)) {
+  if ((p * q) !== n) {
     return false;
   }
 
-  const two = new BigInteger(2);
+  const _2n = BigInt(2);
   // expect p*u = 1 mod q
-  u = new BigInteger(u);
-  if (!p.mul(u).mod(q).isOne()) {
+  u = uint8ArrayToBigInt(u);
+  if (mod(p * u, q) !== BigInt(1)) {
     return false;
   }
 
-  e = new BigInteger(e);
-  d = new BigInteger(d);
+  e = uint8ArrayToBigInt(e);
+  d = uint8ArrayToBigInt(d);
   /**
    * In RSA pkcs#1 the exponents (d, e) are inverses modulo lcm(p-1, q-1)
    * We check that [de = 1 mod (p-1)] and [de = 1 mod (q-1)]
@@ -225,11 +195,11 @@ export async function validateParams(n, e, d, p, q, u) {
    *
    * We blind the multiplication with r, and check that rde = r mod lcm(p-1, q-1)
    */
-  const nSizeOver3 = new BigInteger(Math.floor(n.bitLength() / 3));
-  const r = await getRandomBigInteger(two, two.leftShift(nSizeOver3)); // r in [ 2, 2^{|n|/3} ) < p and q
-  const rde = r.mul(d).mul(e);
+  const nSizeOver3 = BigInt(Math.floor(bitLength(n) / 3));
+  const r = getRandomBigInteger(_2n, _2n << nSizeOver3); // r in [ 2, 2^{|n|/3} ) < p and q
+  const rde = r * d * e;
 
-  const areInverses = rde.mod(p.dec()).equal(r) && rde.mod(q.dec()).equal(r);
+  const areInverses = mod(rde, p - _1n) === r && mod(rde, q - _1n) === r;
   if (!areInverses) {
     return false;
   }
@@ -237,15 +207,11 @@ export async function validateParams(n, e, d, p, q, u) {
   return true;
 }
 
-async function bnSign(hashAlgo, n, d, hashed) {
-  const BigInteger = await util.getBigInteger();
-  n = new BigInteger(n);
-  const m = new BigInteger(await emsaEncode(hashAlgo, hashed, n.byteLength()));
-  d = new BigInteger(d);
-  if (m.gte(n)) {
-    throw new Error('Message size cannot exceed modulus size');
-  }
-  return m.modExp(d, n).toUint8Array('be', n.byteLength());
+function bnSign(hashAlgo, n, d, hashed) {
+  n = uint8ArrayToBigInt(n);
+  const m = uint8ArrayToBigInt(emsaEncode(hashAlgo, hashed, byteLength(n)));
+  d = uint8ArrayToBigInt(d);
+  return bigIntToUint8Array(modExp(m, d, n), 'be', byteLength(n));
 }
 
 async function webSign(hashName, data, n, e, d, p, q, u) {
@@ -256,7 +222,7 @@ async function webSign(hashName, data, n, e, d, p, q, u) {
    * does if the underlying Web Crypto does so (though the tested implementations
    * don't do so).
    */
-  const jwk = await privateToJWK(n, e, d, p, q, u);
+  const jwk = privateToJWK(n, e, d, p, q, u);
   const algo = {
     name: 'RSASSA-PKCS1-v1_5',
     hash: { name: hashName }
@@ -265,16 +231,15 @@ async function webSign(hashName, data, n, e, d, p, q, u) {
   return new Uint8Array(await webCrypto.sign('RSASSA-PKCS1-v1_5', key, data));
 }
 
-async function bnVerify(hashAlgo, s, n, e, hashed) {
-  const BigInteger = await util.getBigInteger();
-  n = new BigInteger(n);
-  s = new BigInteger(s);
-  e = new BigInteger(e);
-  if (s.gte(n)) {
+function bnVerify(hashAlgo, s, n, e, hashed) {
+  n = uint8ArrayToBigInt(n);
+  s = uint8ArrayToBigInt(s);
+  e = uint8ArrayToBigInt(e);
+  if (s >= n) {
     throw new Error('Signature size cannot exceed modulus size');
   }
-  const EM1 = s.modExp(e, n).toUint8Array('be', n.byteLength());
-  const EM2 = await emsaEncode(hashAlgo, hashed, n.byteLength());
+  const EM1 = bigIntToUint8Array(modExp(s, e, n), 'be', byteLength(n));
+  const EM2 = emsaEncode(hashAlgo, hashed, byteLength(n));
   return util.equalsUint8Array(EM1, EM2);
 }
 
@@ -287,52 +252,54 @@ async function webVerify(hashName, data, s, n, e) {
   return webCrypto.verify('RSASSA-PKCS1-v1_5', key, s, data);
 }
 
-async function bnEncrypt(data, n, e) {
-  const BigInteger = await util.getBigInteger();
-  n = new BigInteger(n);
-  data = new BigInteger(emeEncode(data, n.byteLength()));
-  e = new BigInteger(e);
-  if (data.gte(n)) {
-    throw new Error('Message size cannot exceed modulus size');
-  }
-  return data.modExp(e, n).toUint8Array('be', n.byteLength());
+function nodeEncrypt(data, n, e) {
+  const jwk = publicToJWK(n, e);
+  const key = { key: jwk, format: 'jwk', type: 'pkcs1', padding: nodeCrypto.constants.RSA_PKCS1_PADDING };
+
+  return new Uint8Array(nodeCrypto.publicEncrypt(key, data));
 }
 
-async function bnDecrypt(data, n, e, d, p, q, u, randomPayload) {
-  const BigInteger = await util.getBigInteger();
-  data = new BigInteger(data);
-  n = new BigInteger(n);
-  e = new BigInteger(e);
-  d = new BigInteger(d);
-  p = new BigInteger(p);
-  q = new BigInteger(q);
-  u = new BigInteger(u);
-  if (data.gte(n)) {
+function bnEncrypt(data, n, e) {
+  n = uint8ArrayToBigInt(n);
+  data = uint8ArrayToBigInt(emeEncode(data, byteLength(n)));
+  e = uint8ArrayToBigInt(e);
+  if (data >= n) {
+    throw new Error('Message size cannot exceed modulus size');
+  }
+  return bigIntToUint8Array(modExp(data, e, n), 'be', byteLength(n));
+}
+
+function bnDecrypt(data, n, e, d, p, q, u, randomPayload) {
+  data = uint8ArrayToBigInt(data);
+  n = uint8ArrayToBigInt(n);
+  e = uint8ArrayToBigInt(e);
+  d = uint8ArrayToBigInt(d);
+  p = uint8ArrayToBigInt(p);
+  q = uint8ArrayToBigInt(q);
+  u = uint8ArrayToBigInt(u);
+  if (data >= n) {
     throw new Error('Data too large.');
   }
-  const dq = d.mod(q.dec()); // d mod (q-1)
-  const dp = d.mod(p.dec()); // d mod (p-1)
+  const dq = mod(d, q - _1n); // d mod (q-1)
+  const dp = mod(d, p - _1n); // d mod (p-1)
 
-  const unblinder = (await getRandomBigInteger(new BigInteger(2), n)).mod(n);
-  const blinder = unblinder.modInv(n).modExp(e, n);
-  data = data.mul(blinder).mod(n);
+  const unblinder = getRandomBigInteger(BigInt(2), n);
+  const blinder = modExp(modInv(unblinder, n), e, n);
+  data = mod(data * blinder, n);
 
+  const mp = modExp(data, dp, p); // data**{d mod (q-1)} mod p
+  const mq = modExp(data, dq, q); // data**{d mod (p-1)} mod q
+  const h = mod(u * (mq - mp), q); // u * (mq-mp) mod q (operands already < q)
 
-  const mp = data.modExp(dp, p); // data**{d mod (q-1)} mod p
-  const mq = data.modExp(dq, q); // data**{d mod (p-1)} mod q
-  const h = u.mul(mq.sub(mp)).mod(q); // u * (mq-mp) mod q (operands already < q)
+  let result = h * p + mp; // result < n due to relations above
 
-  let result = h.mul(p).add(mp); // result < n due to relations above
+  result = mod(result * unblinder, n);
 
-  result = result.mul(unblinder).mod(n);
-
-
-  return emeDecode(result.toUint8Array('be', n.byteLength()), randomPayload);
+  return emeDecode(bigIntToUint8Array(result, 'be', byteLength(n)), randomPayload);
 }
 
 /** Convert Openpgp private key params to jwk key according to
  * @link https://tools.ietf.org/html/rfc7517
- * @param {String} hashAlgo
  * @param {Uint8Array} n
  * @param {Uint8Array} e
  * @param {Uint8Array} d
@@ -340,16 +307,15 @@ async function bnDecrypt(data, n, e, d, p, q, u, randomPayload) {
  * @param {Uint8Array} q
  * @param {Uint8Array} u
  */
-async function privateToJWK(n, e, d, p, q, u) {
-  const BigInteger = await util.getBigInteger();
-  const pNum = new BigInteger(p);
-  const qNum = new BigInteger(q);
-  const dNum = new BigInteger(d);
+function privateToJWK(n, e, d, p, q, u) {
+  const pNum = uint8ArrayToBigInt(p);
+  const qNum = uint8ArrayToBigInt(q);
+  const dNum = uint8ArrayToBigInt(d);
 
-  let dq = dNum.mod(qNum.dec()); // d mod (q-1)
-  let dp = dNum.mod(pNum.dec()); // d mod (p-1)
-  dp = dp.toUint8Array();
-  dq = dq.toUint8Array();
+  let dq = mod(dNum, qNum - _1n); // d mod (q-1)
+  let dp = mod(dNum, pNum - _1n); // d mod (p-1)
+  dp = bigIntToUint8Array(dp);
+  dq = bigIntToUint8Array(dq);
   return {
     kty: 'RSA',
     n: uint8ArrayToB64(n, true),
@@ -368,7 +334,6 @@ async function privateToJWK(n, e, d, p, q, u) {
 
 /** Convert Openpgp key public params to jwk key according to
  * @link https://tools.ietf.org/html/rfc7517
- * @param {String} hashAlgo
  * @param {Uint8Array} n
  * @param {Uint8Array} e
  */
@@ -378,5 +343,19 @@ function publicToJWK(n, e) {
     n: uint8ArrayToB64(n, true),
     e: uint8ArrayToB64(e, true),
     ext: true
+  };
+}
+
+/** Convert JWK private key to OpenPGP private key params */
+function jwkToPrivate(jwk, e) {
+  return {
+    n: b64ToUint8Array(jwk.n),
+    e: bigIntToUint8Array(e),
+    d: b64ToUint8Array(jwk.d),
+    // switch p and q
+    p: b64ToUint8Array(jwk.q),
+    q: b64ToUint8Array(jwk.p),
+    // Since p and q are switched in places, u is the inverse of jwk.q
+    u: b64ToUint8Array(jwk.qi)
   };
 }

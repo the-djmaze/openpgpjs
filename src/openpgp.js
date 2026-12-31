@@ -1,3 +1,4 @@
+/** @access public */
 // OpenPGP.js - An OpenPGP implementation in javascript
 // Copyright (C) 2016 Tankred Hase
 //
@@ -15,13 +16,13 @@
 // License along with this library; if not, write to the Free Software
 // Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301  USA
 
-import * as stream from '@openpgp/web-stream-tools';
-import { Message } from './message';
-import { CleartextMessage } from './cleartext';
-import { generate, reformat, getPreferredAlgo } from './key';
-import defaultConfig from './config';
-import util from './util';
-import { checkKeyRequirements } from './key/helper';
+import { fromAsync as streamFromAsync, concat as streamConcat, transformPair as streamTransformPair, pipe as streamPipe, readToEnd as streamReadToEnd, getWriter as streamGetWriter } from '@openpgp/web-stream-tools';
+import { Message } from './message.js';
+import { CleartextMessage } from './cleartext.js';
+import { generate, reformat, getPreferredCompressionAlgo } from './key/index.js';
+import defaultConfig from './config.ts';
+import * as util from './util.ts';
+import { checkKeyRequirements } from './key/helper.js';
 
 
 //////////////////////
@@ -32,40 +33,54 @@ import { checkKeyRequirements } from './key/helper';
 
 
 /**
- * Generates a new OpenPGP key pair. Supports RSA and ECC keys. By default, primary and subkeys will be of same type.
+ * Generates a new OpenPGP key pair. Supports RSA and ECC keys, as well as the newer Curve25519, Curve448 and PQC keys.
+ * By default, primary and subkeys will be of same type.
  * The generated primary key will have signing capabilities. By default, one subkey with encryption capabilities is also generated.
  * @param {Object} options
  * @param {Object|Array<Object>} options.userIDs - User IDs as objects: `{ name: 'Jo Doe', email: 'info@jo.com' }`
- * @param {'ecc'|'rsa'} [options.type='ecc'] - The primary key algorithm type: ECC (default) or RSA
+ * @param {'rsa'|'ecc'|'curve25519'|'curve448'|'pqc'} [options.type='ecc'] - The key algorithm type: RSA, ECC (default for v4 keys), Curve25519 (new format, default for v6 keys), Curve448 or PQC.
+ *                                                                           When PQC is selected, the algorithms are determined by `options.securityLevel`.
+ *                                                                           Note: Curve25519 (new format), Curve448 and PQC are not widely supported yet.
+ * @param {3|5} [options.securityLevel=3] - Security level (NIST category) for PQC keys:
+ *                                          3 for ML-DSA-65+Ed25519 & ML-KEM-768+X25519, 5 for ML-DSA-87+Ed448 & ML-KEM-1024+X448.
+ *                                          Ignored for other key types.
  * @param {String} [options.passphrase=(not protected)] - The passphrase used to encrypt the generated private key. If omitted or empty, the key won't be encrypted.
  * @param {Number} [options.rsaBits=4096] - Number of bits for RSA keys
- * @param {String} [options.curve='curve25519'] - Elliptic curve for ECC keys:
- *                                             curve25519 (default), p256, p384, p521, secp256k1,
+ * @param {String} [options.curve='curve25519Legacy'] - Elliptic curve for ECC keys:
+ *                                             curve25519Legacy (default), nistP256, nistP384, nistP521, secp256k1,
  *                                             brainpoolP256r1, brainpoolP384r1, or brainpoolP512r1
  * @param {Date} [options.date=current date] - Override the creation date of the key and the key signatures
  * @param {Number} [options.keyExpirationTime=0 (never expires)] - Number of seconds from the key creation time after which the key expires
  * @param {Array<Object>} [options.subkeys=a single encryption subkey] - Options for each subkey e.g. `[{sign: true, passphrase: '123'}]`
  *                                             default to main key options, except for `sign` parameter that defaults to false, and indicates whether the subkey should sign rather than encrypt
  * @param {'armored'|'binary'|'object'} [options.format='armored'] - format of the output keys
+ * @param {Object|Object[]} [options.signatureNotations=[]] - Array of notations to add to the primary self-signature, e.g. `[{ name: 'test@example.org', value: new TextEncoder().encode('test'), humanReadable: true, critical: false }]`
  * @param {Object} [options.config] - Custom configuration settings to overwrite those in [config]{@link module:config}
  * @returns {Promise<Object>} The generated key object in the form:
  *                                     { privateKey:PrivateKey|Uint8Array|String, publicKey:PublicKey|Uint8Array|String, revocationCertificate:String }
  * @async
  * @static
  */
-export async function generateKey({ userIDs = [], passphrase, type = 'ecc', rsaBits = 4096, curve = 'curve25519', keyExpirationTime = 0, date = new Date(), subkeys = [{}], format = 'armored', config, ...rest }) {
+export async function generateKey({ userIDs = [], passphrase, type, curve, rsaBits = 4096, securityLevel, keyExpirationTime = 0, date = new Date(), subkeys = [{}], format = 'armored', signatureNotations = [], config, ...rest }) {
   config = { ...defaultConfig, ...config }; checkConfig(config);
-  userIDs = toArray(userIDs);
+  if (!type && !curve) {
+    type = config.v6Keys ? 'curve25519' : 'ecc'; // default to new curve25519 for v6 keys (legacy curve25519 cannot be used with them)
+    curve = 'curve25519Legacy'; // unused with type != 'ecc'
+  } else {
+    type = type || 'ecc';
+    curve = curve || 'curve25519Legacy';
+  }
+  userIDs = toArray(userIDs); signatureNotations = toArray(signatureNotations);
   const unknownOptions = Object.keys(rest); if (unknownOptions.length > 0) throw new Error(`Unknown option: ${unknownOptions.join(', ')}`);
 
-  if (userIDs.length === 0) {
-    throw new Error('UserIDs are required for key generation');
+  if (userIDs.length === 0 && !config.v6Keys) {
+    throw new Error('UserIDs are required for V4 keys');
   }
   if (type === 'rsa' && rsaBits < config.minRSABits) {
     throw new Error(`rsaBits should be at least ${config.minRSABits}, got: ${rsaBits}`);
   }
 
-  const options = { userIDs, passphrase, type, rsaBits, curve, keyExpirationTime, date, subkeys };
+  const options = { userIDs, passphrase, type, rsaBits, curve, securityLevel, keyExpirationTime, date, subkeys, signatureNotations };
 
   try {
     const { key, revocationCertificate } = await generate(options, config);
@@ -91,21 +106,22 @@ export async function generateKey({ userIDs = [], passphrase, type = 'ecc', rsaB
  * @param {Date}   [options.date] - Override the creation date of the key signatures. If the key was previously used to sign messages, it is recommended
  *                                  to set the same date as the key creation time to ensure that old message signatures will still be verifiable using the reformatted key.
  * @param {'armored'|'binary'|'object'} [options.format='armored'] - format of the output keys
+ * @param {Object|Object[]} [options.signatureNotations=[]] - Array of notations to add to the primary self-signature, e.g. `[{ name: 'test@example.org', value: new TextEncoder().encode('test'), humanReadable: true, critical: false }]`
  * @param {Object} [options.config] - Custom configuration settings to overwrite those in [config]{@link module:config}
  * @returns {Promise<Object>} The generated key object in the form:
  *                                     { privateKey:PrivateKey|Uint8Array|String, publicKey:PublicKey|Uint8Array|String, revocationCertificate:String }
  * @async
  * @static
  */
-export async function reformatKey({ privateKey, userIDs = [], passphrase, keyExpirationTime = 0, date, format = 'armored', config, ...rest }) {
+export async function reformatKey({ privateKey, userIDs = [], passphrase, keyExpirationTime = 0, date, format = 'armored', signatureNotations = [], config, ...rest }) {
   config = { ...defaultConfig, ...config }; checkConfig(config);
-  userIDs = toArray(userIDs);
+  userIDs = toArray(userIDs); signatureNotations = toArray(signatureNotations);
   const unknownOptions = Object.keys(rest); if (unknownOptions.length > 0) throw new Error(`Unknown option: ${unknownOptions.join(', ')}`);
 
-  if (userIDs.length === 0) {
-    throw new Error('UserIDs are required for key reformat');
+  if (userIDs.length === 0 && privateKey.keyPacket.version !== 6) {
+    throw new Error('UserIDs are required for V4 keys');
   }
-  const options = { privateKey, userIDs, passphrase, keyExpirationTime, date };
+  const options = { privateKey, userIDs, passphrase, keyExpirationTime, date, signatureNotations };
 
   try {
     const { key: reformattedKey, revocationCertificate } = await reformat(options, config);
@@ -180,10 +196,12 @@ export async function decryptKey({ privateKey, passphrase, config, ...rest }) {
   const passphrases = util.isArray(passphrase) ? passphrase : [passphrase];
 
   try {
-    await Promise.all(clonedPrivateKey.getKeys().map(key => (
+    // Decrypt one key packet at a time, to limit s2k memory usage if many subkeys are present
+    // and the underlying hashing function supports parallelism (WebCrypto hashes only)
+    for (const key of clonedPrivateKey.getKeys()) {
       // try to decrypt each key with any of the given passphrases
-      util.anyPromise(passphrases.map(passphrase => key.keyPacket.decrypt(passphrase)))
-    )));
+      await util.anyPromise(passphrases.map(passphrase => key.keyPacket.decrypt(passphrase, config)));
+    }
 
     await clonedPrivateKey.validate(config);
     return clonedPrivateKey;
@@ -278,13 +296,13 @@ export async function encrypt({ message, encryptionKeys, signingKeys, passwords,
   if (!signingKeys) {
     signingKeys = [];
   }
-  const streaming = message.fromStream;
+
   try {
     if (signingKeys.length || signature) { // sign the message only if signing keys or signature is specified
-      message = await message.sign(signingKeys, signature, signingKeyIDs, date, signingUserIDs, signatureNotations, config);
+      message = await message.sign(signingKeys, encryptionKeys, signature, signingKeyIDs, date, signingUserIDs, encryptionKeyIDs, signatureNotations, config);
     }
     message = message.compress(
-      await getPreferredAlgo('compression', encryptionKeys, date, encryptionUserIDs, config),
+      await getPreferredCompressionAlgo(encryptionKeys, date, encryptionUserIDs, config),
       config
     );
     message = await message.encrypt(encryptionKeys, passwords, sessionKey, wildcard, encryptionKeyIDs, date, encryptionUserIDs, config);
@@ -292,7 +310,7 @@ export async function encrypt({ message, encryptionKeys, signingKeys, passwords,
     // serialize data
     const armor = format === 'armored';
     const data = armor ? message.armor(config) : message.write();
-    return convertStream(data, streaming, armor ? 'utf8' : 'binary');
+    return await convertStream(data);
   } catch (err) {
     throw util.wrapError('Error encrypting message', err);
   }
@@ -348,7 +366,7 @@ export async function decrypt({ message, decryptionKeys, passwords, sessionKeys,
     result.signatures = signature ? await decrypted.verifyDetached(signature, verificationKeys, date, config) : await decrypted.verify(verificationKeys, date, config);
     result.data = format === 'binary' ? decrypted.getLiteralData() : decrypted.getText();
     result.filename = decrypted.getFilename();
-    linkStreams(result, message);
+    linkStreams(result, message, ...new Set([decrypted, decrypted.unwrapCompressed()]));
     if (expectSigned) {
       if (verificationKeys.length === 0) {
         throw new Error('Verification keys are required to verify message signatures');
@@ -356,14 +374,15 @@ export async function decrypt({ message, decryptionKeys, passwords, sessionKeys,
       if (result.signatures.length === 0) {
         throw new Error('Message is not signed');
       }
-      result.data = stream.concat([
+      result.data = streamConcat([
         result.data,
-        stream.fromAsync(async () => {
+        streamFromAsync(async () => {
           await util.anyPromise(result.signatures.map(sig => sig.verified));
+          return format === 'binary' ? new Uint8Array() : '';
         })
       ]);
     }
-    result.data = await convertStream(result.data, message.fromStream, format);
+    result.data = await convertStream(result.data);
     return result;
   } catch (err) {
     throw util.wrapError('Error decrypting message', err);
@@ -383,21 +402,23 @@ export async function decrypt({ message, decryptionKeys, passwords, sessionKeys,
  * @param {Object} options
  * @param {CleartextMessage|Message} options.message - (cleartext) message to be signed
  * @param {PrivateKey|PrivateKey[]} options.signingKeys - Array of keys or single key with decrypted secret key data to sign cleartext
+ * @param {Key|Key[]} options.recipientKeys - Array of keys or single to get the signing preferences from
  * @param {'armored'|'binary'|'object'} [options.format='armored'] - Format of the returned message
  * @param {Boolean} [options.detached=false] - If the return value should contain a detached signature
  * @param {KeyID|KeyID[]} [options.signingKeyIDs=latest-created valid signing (sub)keys] - Array of key IDs to use for signing. Each signingKeyIDs[i] corresponds to signingKeys[i]
  * @param {Date} [options.date=current date] - Override the creation date of the signature
  * @param {Object|Object[]} [options.signingUserIDs=primary user IDs] - Array of user IDs to sign with, one per key in `signingKeys`, e.g. `[{ name: 'Steve Sender', email: 'steve@openpgp.org' }]`
+ * @param {Object|Object[]} [options.recipientUserIDs=primary user IDs] - Array of user IDs to get the signing preferences from, one per key in `recipientKeys`
  * @param {Object|Object[]} [options.signatureNotations=[]] - Array of notations to add to the signatures, e.g. `[{ name: 'test@example.org', value: new TextEncoder().encode('test'), humanReadable: true, critical: false }]`
  * @param {Object} [options.config] - Custom configuration settings to overwrite those in [config]{@link module:config}
  * @returns {Promise<MaybeStream<String|Uint8Array>>} Signed message (string if `armor` was true, the default; Uint8Array if `armor` was false).
  * @async
  * @static
  */
-export async function sign({ message, signingKeys, format = 'armored', detached = false, signingKeyIDs = [], date = new Date(), signingUserIDs = [], signatureNotations = [], config, ...rest }) {
+export async function sign({ message, signingKeys, recipientKeys = [], format = 'armored', detached = false, signingKeyIDs = [], date = new Date(), signingUserIDs = [], recipientUserIDs = [], signatureNotations = [], config, ...rest }) {
   config = { ...defaultConfig, ...config }; checkConfig(config);
   checkCleartextOrMessage(message); checkOutputMessageFormat(format);
-  signingKeys = toArray(signingKeys); signingKeyIDs = toArray(signingKeyIDs); signingUserIDs = toArray(signingUserIDs); signatureNotations = toArray(signatureNotations);
+  signingKeys = toArray(signingKeys); signingKeyIDs = toArray(signingKeyIDs); signingUserIDs = toArray(signingUserIDs); recipientKeys = toArray(recipientKeys); recipientUserIDs = toArray(recipientUserIDs); signatureNotations = toArray(signatureNotations);
 
   if (rest.privateKeys) throw new Error('The `privateKeys` option has been removed from openpgp.sign, pass `signingKeys` instead');
   if (rest.armor !== undefined) throw new Error('The `armor` option has been removed from openpgp.sign, pass `format` instead.');
@@ -413,23 +434,23 @@ export async function sign({ message, signingKeys, format = 'armored', detached 
   try {
     let signature;
     if (detached) {
-      signature = await message.signDetached(signingKeys, undefined, signingKeyIDs, date, signingUserIDs, signatureNotations, config);
+      signature = await message.signDetached(signingKeys, recipientKeys, undefined, signingKeyIDs, date, signingUserIDs, recipientUserIDs, signatureNotations, config);
     } else {
-      signature = await message.sign(signingKeys, undefined, signingKeyIDs, date, signingUserIDs, signatureNotations, config);
+      signature = await message.sign(signingKeys, recipientKeys, undefined, signingKeyIDs, date, signingUserIDs, recipientUserIDs, signatureNotations, config);
     }
     if (format === 'object') return signature;
 
     const armor = format === 'armored';
     signature = armor ? signature.armor(config) : signature.write();
     if (detached) {
-      signature = stream.transformPair(message.packets.write(), async (readable, writable) => {
+      signature = streamTransformPair(message.packets.write(), async (readable, writable) => {
         await Promise.all([
-          stream.pipe(signature, writable),
-          stream.readToEnd(readable).catch(() => {})
+          streamPipe(signature, writable),
+          streamReadToEnd(readable).catch(() => {})
         ]);
       });
     }
-    return convertStream(signature, message.fromStream, armor ? 'utf8' : 'binary');
+    return await convertStream(signature);
   } catch (err) {
     throw util.wrapError('Error signing message', err);
   }
@@ -480,19 +501,22 @@ export async function verify({ message, verificationKeys, expectSigned = false, 
       result.signatures = await message.verify(verificationKeys, date, config);
     }
     result.data = format === 'binary' ? message.getLiteralData() : message.getText();
-    if (message.fromStream) linkStreams(result, message);
+    if (message.fromStream && !signature) {
+      linkStreams(result, ...new Set([message, message.unwrapCompressed()]));
+    }
     if (expectSigned) {
       if (result.signatures.length === 0) {
         throw new Error('Message is not signed');
       }
-      result.data = stream.concat([
+      result.data = streamConcat([
         result.data,
-        stream.fromAsync(async () => {
+        streamFromAsync(async () => {
           await util.anyPromise(result.signatures.map(sig => sig.verified));
+          return format === 'binary' ? new Uint8Array() : '';
         })
       ]);
     }
-    result.data = await convertStream(result.data, message.fromStream, format);
+    result.data = await convertStream(result.data);
     return result;
   } catch (err) {
     throw util.wrapError('Error verifying signed message', err);
@@ -591,7 +615,7 @@ export async function decryptSessionKeys({ message, decryptionKeys, passwords, d
   const unknownOptions = Object.keys(rest); if (unknownOptions.length > 0) throw new Error(`Unknown option: ${unknownOptions.join(', ')}`);
 
   try {
-    const sessionKeys = await message.decryptSessionKeys(decryptionKeys, passwords, date, config);
+    const sessionKeys = await message.decryptSessionKeys(decryptionKeys, passwords, undefined, date, config);
     return sessionKeys;
   } catch (err) {
     throw util.wrapError('Error decrypting session keys', err);
@@ -663,40 +687,38 @@ function toArray(param) {
 /**
  * Convert data to or from Stream
  * @param {Object} data - the data to convert
- * @param {'web'|'ponyfill'|'node'|false} streaming - Whether to return a ReadableStream, and of what type
- * @param {'utf8'|'binary'} [encoding] - How to return data in Node Readable streams
  * @returns {Promise<Object>} The data in the respective format.
  * @async
  * @private
  */
-async function convertStream(data, streaming, encoding = 'utf8') {
+async function convertStream(data) {
   const streamType = util.isStream(data);
   if (streamType === 'array') {
-    return stream.readToEnd(data);
-  }
-  if (streaming === 'web' && streamType === 'ponyfill') {
-    return stream.toNativeReadable(data);
+    return streamReadToEnd(data);
   }
   return data;
 }
 
 /**
- * Link result.data to the message stream for cancellation.
- * Also, forward errors in the message to result.data.
+ * Link result.data to the input message stream for cancellation.
+ * Also, forward errors in the input message and intermediate messages to result.data.
  * @param {Object} result - the data to convert
- * @param {Message} message - message object
+ * @param {Message} inputMessage - message object provided by the user
+ * @param {Message} intermediateMessages - intermediate message object with packet streams to link
  * @returns {Object}
  * @private
  */
-function linkStreams(result, message) {
-  result.data = stream.transformPair(message.packets.stream, async (readable, writable) => {
-    await stream.pipe(result.data, writable, {
+function linkStreams(result, inputMessage, ...intermediateMessages) {
+  result.data = streamTransformPair(inputMessage.packets.stream, async (readable, writable) => {
+    await streamPipe(result.data, writable, {
       preventClose: true
     });
-    const writer = stream.getWriter(writable);
+    const writer = streamGetWriter(writable);
     try {
-      // Forward errors in the message stream to result.data.
-      await stream.readToEnd(readable, _ => _);
+      // Forward errors in the message streams to result.data.
+      await streamReadToEnd(readable, _ => _);
+      await Promise.all(intermediateMessages.map(intermediate => streamReadToEnd(intermediate.packets.stream, _ => _)));
+      // if result.data throws, the writable will be in errored state, and `close()` fails, but its ok.
       await writer.close();
     } catch (e) {
       await writer.abort(e);
@@ -710,6 +732,7 @@ function linkStreams(result, message) {
  * @param {'armored'|'binary'|'object'} format
  * @param {Object} config - Full configuration
  * @returns {String|Uint8Array|Object}
+ * @access private
  */
 function formatObject(object, format, config) {
   switch (format) {

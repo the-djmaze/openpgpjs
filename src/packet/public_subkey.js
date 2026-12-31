@@ -1,3 +1,5 @@
+/** @access public */
+
 // GPG4Browsers - An OpenPGP implementation in javascript
 // Copyright (C) 2011 Recurity Labs GmbH
 //
@@ -15,8 +17,8 @@
 // License along with this library; if not, write to the Free Software
 // Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301  USA
 
-import PublicKeyPacket from './public_key';
-import enums from '../enums';
+import PublicKeyPacket from './public_key.js';
+import enums from '../enums.ts';
 
 /**
  * A Public-Subkey packet (tag 14) has exactly the same format as a
@@ -35,7 +37,6 @@ class PublicSubkeyPacket extends PublicKeyPacket {
    * @param {Date} [date] - Creation date
    * @param {Object} [config] - Full configuration, defaults to openpgp.config
    */
-  // eslint-disable-next-line no-useless-constructor
   constructor(date, config) {
     super(date, config);
   }

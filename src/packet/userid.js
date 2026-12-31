@@ -1,3 +1,5 @@
+/** @access public */
+
 // GPG4Browsers - An OpenPGP implementation in javascript
 // Copyright (C) 2011 Recurity Labs GmbH
 //
@@ -15,11 +17,9 @@
 // License along with this library; if not, write to the Free Software
 // Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301  USA
 
-import emailAddresses from 'email-addresses';
-
-import enums from '../enums';
-import util from '../util';
-import defaultConfig from '../config';
+import enums from '../enums.ts';
+import * as util from '../util.ts';
+import defaultConfig from '../config.ts';
 
 /**
  * Implementation of the User ID Packet (Tag 13)
@@ -72,19 +72,56 @@ class UserIDPacket {
 
   /**
    * Parsing function for a user id packet (tag 13).
-   * @param {Uint8Array} input - Payload of a tag 13 packet
+   * @param {Uint8Array} bytes - Payload of a tag 13 packet
+   * @param {Object} config - full configuration, defaults to openpgp.config
    */
   read(bytes, config = defaultConfig) {
     const userID = util.decodeUTF8(bytes);
     if (userID.length > config.maxUserIDLength) {
       throw new Error('User ID string is too long');
     }
-    try {
-      const { name, address: email, comments } = emailAddresses.parseOneAddress({ input: userID, atInDisplayName: true });
-      this.comment = comments.replace(/^\(|\)$/g, '');
-      this.name = name;
-      this.email = email;
-    } catch (e) {}
+
+    /**
+     * We support the conventional cases described in https://www.ietf.org/id/draft-dkg-openpgp-userid-conventions-00.html#section-4.1,
+     * as well comments placed between the name (if present) and the bracketed email address:
+     * - name (comment) <email>
+     * - email
+     * In the first case, the `email` is the only required part, and it must contain the `@` symbol.
+     * The `name` and `comment` parts can include any letters, whitespace, and symbols, except for `(` and `)`,
+     * since they interfere with `comment` parsing.
+     */
+
+    const isValidEmail = str => /^[^\s@]+@[^\s@]+$/.test(str); // enforce single @ and no whitespace
+    const firstBracket = userID.indexOf('<');
+    const lastBracket = userID.lastIndexOf('>');
+    if (
+      firstBracket !== -1 &&
+      lastBracket !== -1 &&
+      lastBracket > firstBracket
+    ) {
+      const potentialEmail = userID.substring(firstBracket + 1, lastBracket);
+      if (isValidEmail(potentialEmail)) {
+        this.email = potentialEmail;
+        const beforeEmail = userID.substring(0, firstBracket).trim();
+        const firstParen = beforeEmail.indexOf('(');
+        const lastParen = beforeEmail.lastIndexOf(')');
+        if (firstParen !== -1 && lastParen !== -1 && lastParen > firstParen) {
+          this.comment = beforeEmail
+            .substring(firstParen + 1, lastParen)
+            .trim();
+          this.name = beforeEmail.substring(0, firstParen).trim();
+        } else {
+          this.name = beforeEmail;
+          this.comment = '';
+        }
+      }
+    } else if (isValidEmail(userID.trim())) {
+      // unbracketed email case
+      this.email = userID.trim();
+      this.name = '';
+      this.comment = '';
+    }
+
     this.userID = userID;
   }
 

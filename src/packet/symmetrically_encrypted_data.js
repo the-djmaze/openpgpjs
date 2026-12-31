@@ -1,3 +1,5 @@
+/** @access public */
+
 // GPG4Browsers - An OpenPGP implementation in javascript
 // Copyright (C) 2011 Recurity Labs GmbH
 //
@@ -15,20 +17,20 @@
 // License along with this library; if not, write to the Free Software
 // Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301  USA
 
-import * as stream from '@openpgp/web-stream-tools';
-import crypto from '../crypto';
-import enums from '../enums';
-import util from '../util';
-import defaultConfig from '../config';
+import { readToEnd as streamReadToEnd, clone as streamClone } from '@openpgp/web-stream-tools';
+import { cipherMode, getCipherParams } from '../crypto/index.js';
+import enums from '../enums.ts';
+import { concat as streamConcat, constructAllowedPackets } from '../util.ts';
+import defaultConfig from '../config.ts';
 
-import LiteralDataPacket from './literal_data';
-import CompressedDataPacket from './compressed_data';
-import OnePassSignaturePacket from './one_pass_signature';
-import SignaturePacket from './signature';
-import PacketList from './packetlist';
+import LiteralDataPacket from './literal_data.js';
+import CompressedDataPacket from './compressed_data.js';
+import OnePassSignaturePacket from './one_pass_signature.js';
+import SignaturePacket from './signature.js';
+import PacketList from './packetlist.js';
 
 // A SE packet can contain the following packet types
-const allowedPackets = /*#__PURE__*/ util.constructAllowedPackets([
+const allowedPackets = /*#__PURE__*/ constructAllowedPackets([
   LiteralDataPacket,
   CompressedDataPacket,
   OnePassSignaturePacket,
@@ -86,13 +88,17 @@ class SymmetricallyEncryptedDataPacket {
       throw new Error('Message is not authenticated.');
     }
 
-    const { blockSize } = crypto.getCipher(sessionKeyAlgorithm);
-    const encrypted = await stream.readToEnd(stream.clone(this.encrypted));
-    const decrypted = await crypto.mode.cfb.decrypt(sessionKeyAlgorithm, key,
+    const { blockSize } = getCipherParams(sessionKeyAlgorithm);
+    const encrypted = await streamReadToEnd(streamClone(this.encrypted));
+    const decrypted = await cipherMode.cfb.decrypt(sessionKeyAlgorithm, key,
       encrypted.subarray(blockSize + 2),
       encrypted.subarray(2, blockSize + 2)
     );
 
+    // Decrypting a Symmetrically Encrypted Data packet MUST yield a valid OpenPGP Message.
+    // But due to the lack of authentication over the decrypted data,
+    // we do not run any grammarValidator, to avoid enabling a decryption oracle
+    // (plus, there is probably a higher chance that these messages have an expected structure).
     this.packets = await PacketList.fromBinary(decrypted, allowedPackets, config);
   }
 
@@ -107,12 +113,12 @@ class SymmetricallyEncryptedDataPacket {
    */
   async encrypt(sessionKeyAlgorithm, key, config = defaultConfig) {
     const data = this.packets.write();
-    const { blockSize } = crypto.getCipher(sessionKeyAlgorithm);
+    const { blockSize } = getCipherParams(sessionKeyAlgorithm);
 
-    const prefix = await crypto.getPrefixRandom(sessionKeyAlgorithm);
-    const FRE = await crypto.mode.cfb.encrypt(sessionKeyAlgorithm, key, prefix, new Uint8Array(blockSize), config);
-    const ciphertext = await crypto.mode.cfb.encrypt(sessionKeyAlgorithm, key, data, FRE.subarray(2), config);
-    this.encrypted = util.concat([FRE, ciphertext]);
+    const prefix = await cipherMode.cfb.getPrefixRandom(sessionKeyAlgorithm);
+    const FRE = await cipherMode.cfb.encrypt(sessionKeyAlgorithm, key, prefix, new Uint8Array(blockSize), config);
+    const ciphertext = await cipherMode.cfb.encrypt(sessionKeyAlgorithm, key, data, FRE.subarray(2), config);
+    this.encrypted = streamConcat([FRE, ciphertext]);
   }
 }
 

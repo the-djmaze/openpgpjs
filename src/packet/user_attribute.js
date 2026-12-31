@@ -1,3 +1,5 @@
+/** @access public */
+
 // GPG4Browsers - An OpenPGP implementation in javascript
 // Copyright (C) 2011 Recurity Labs GmbH
 //
@@ -15,9 +17,9 @@
 // License along with this library; if not, write to the Free Software
 // Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301  USA
 
-import { readSimpleLength, writeSimpleLength } from './packet';
-import enums from '../enums';
-import util from '../util';
+import { readSimpleLength, writeSimpleLength } from './packet.js';
+import enums from '../enums.ts';
+import { concatUint8Array, stringToUint8Array, uint8ArrayToString } from '../util.ts';
 
 /**
  * Implementation of the User Attribute Packet (Tag 17)
@@ -47,7 +49,7 @@ class UserAttributePacket {
 
   /**
    * parsing function for a user attribute packet (tag 17).
-   * @param {Uint8Array} input - Payload of a tag 17 packet
+   * @param {Uint8Array} bytes - Payload of a tag 17 packet
    */
   read(bytes) {
     let i = 0;
@@ -55,7 +57,7 @@ class UserAttributePacket {
       const len = readSimpleLength(bytes.subarray(i, bytes.length));
       i += len.offset;
 
-      this.attributes.push(util.uint8ArrayToString(bytes.subarray(i, i + len.len)));
+      this.attributes.push(uint8ArrayToString(bytes.subarray(i, i + len.len)));
       i += len.len;
     }
   }
@@ -68,9 +70,9 @@ class UserAttributePacket {
     const arr = [];
     for (let i = 0; i < this.attributes.length; i++) {
       arr.push(writeSimpleLength(this.attributes[i].length));
-      arr.push(util.stringToUint8Array(this.attributes[i]));
+      arr.push(stringToUint8Array(this.attributes[i]));
     }
-    return util.concatUint8Array(arr);
+    return concatUint8Array(arr);
   }
 
   /**

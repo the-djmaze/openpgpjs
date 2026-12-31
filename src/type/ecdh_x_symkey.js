@@ -4,9 +4,10 @@
  * the former includes an algorithm byte preceeding the encrypted session key.
  *
  * @module type/x25519x448_symkey
+ * @access private
  */
 
-import util from '../util';
+import { concatUint8Array, readExactSubarray } from '../util.ts';
 
 class ECDHXSymmetricKey {
   static fromObject({ wrappedKey, algorithm }) {
@@ -27,7 +28,7 @@ class ECDHXSymmetricKey {
     let followLength = bytes[read++];
     this.algorithm = followLength % 2 ? bytes[read++] : null; // session key size is always even
     followLength -= followLength % 2;
-    this.wrappedKey = bytes.subarray(read, read + followLength); read += followLength;
+    this.wrappedKey = readExactSubarray(bytes, read, read + followLength); read += followLength;
   }
 
   /**
@@ -35,7 +36,7 @@ class ECDHXSymmetricKey {
    * @returns  {Uint8Array} Serialised data
    */
   write() {
-    return util.concatUint8Array([
+    return concatUint8Array([
       this.algorithm ?
         new Uint8Array([this.wrappedKey.length + 1, this.algorithm]) :
         new Uint8Array([this.wrappedKey.length]),

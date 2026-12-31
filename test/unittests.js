@@ -1,16 +1,17 @@
-const openpgp = typeof window !== 'undefined' && window.openpgp ? window.openpgp : require('..');
+import openpgp from './initOpenpgp.js';
+import { isSafari15or16 } from './browserChecks.ts';
 
 (typeof window !== 'undefined' ? window : global).globalThis = (typeof window !== 'undefined' ? window : global);
 
-(typeof window !== 'undefined' ? window : global).resolves = function(val) {
+globalThis.resolves = function(val) {
   return new Promise(function(res) { res(val); });
 };
 
-(typeof window !== 'undefined' ? window : global).rejects = function(val) {
+globalThis.rejects = function(val) {
   return new Promise(function(res, rej) { rej(val); });
 };
 
-(typeof window !== 'undefined' ? window : global).tryTests = function(name, tests, options) {
+globalThis.tryTests = function(name, tests, options) {
   if (options.if) {
     describe(name, function() {
       if (options.before) { before(options.before); }
@@ -26,14 +27,16 @@ const openpgp = typeof window !== 'undefined' && window.openpgp ? window.openpgp
   }
 };
 
+import runWorkerTests from './worker/index.js';
+import runCryptoTests from './crypto/index.js';
+import runGeneralTests from './general/index.js';
+import runSecurityTests from './security/index.js';
+
 describe('Unit Tests', function () {
-
-  openpgp.config.s2kIterationCountByte = 0;
-
   if (typeof window !== 'undefined') {
-    // Safari 14.1.*, 15.* and 16.* seem to have issues handling rejections when their native TransformStream implementation is involved,
+    // Safari 15.* and 16.* seem to have issues handling rejections when their native TransformStream implementation is involved,
     // so for now we ignore unhandled rejections for those browser versions.
-    if (!window.navigator.userAgent.match(/Version\/1(4|5|6)\.\d(\.\d)* Safari/)) {
+    if (!isSafari15or16()) {
       window.addEventListener('unhandledrejection', function (event) {
         throw event.reason;
       });
@@ -44,8 +47,8 @@ describe('Unit Tests', function () {
       if (key && key !== 'grep') {
         openpgp.config[key] = decodeURIComponent(value);
         try {
-          openpgp.config[key] = window.eval(openpgp.config[key]); // eslint-disable-line no-eval
-        } catch (e) {}
+          openpgp.config[key] = window.eval(openpgp.config[key]);
+        } catch {}
       }
     });
   } else {
@@ -55,8 +58,8 @@ describe('Unit Tests', function () {
     });
   }
 
-  require('./worker')();
-  require('./crypto')();
-  require('./general')();
-  require('./security')();
+  runWorkerTests();
+  runCryptoTests();
+  runGeneralTests();
+  runSecurityTests();
 });

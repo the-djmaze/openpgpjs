@@ -1,11 +1,12 @@
-const { use: chaiUse, expect } = require('chai');
-chaiUse(require('chai-as-promised'));
+import { use as chaiUse, expect } from 'chai';
+import chaiAsPromised from 'chai-as-promised'; // eslint-disable-line import-x/newline-after-import
+chaiUse(chaiAsPromised);
 
-const openpgp = typeof window !== 'undefined' && window.openpgp ? window.openpgp : require('../..');
-const util = require('../../src/util');
+import openpgp from '../initOpenpgp.js';
+import { cryptoProviders } from '../../src/util.ts';
 
-module.exports = () => describe('Elliptic Curve Cryptography for secp256k1 curve @lightweight', function () {
-  if (!openpgp.config.useIndutnyElliptic && !util.getNodeCrypto()) {
+export default () => describe('Elliptic Curve Cryptography for secp256k1 curve @lightweight', function () {
+  if (!openpgp.config.useEllipticFallback && !cryptoProviders.getNodeCrypto()) {
     before(function() {
       this.skip(); // eslint-disable-line no-invalid-this
     });

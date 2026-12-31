@@ -1,3 +1,8 @@
+/**
+ * @module key/factory
+ * @access private
+ */
+
 // OpenPGP.js - An OpenPGP implementation in javascript
 // Copyright (C) 2015-2016 Decentral
 //
@@ -24,14 +29,14 @@ import {
   SecretKeyPacket,
   SecretSubkeyPacket,
   UserAttributePacket
-} from '../packet';
-import PrivateKey from './private_key';
-import PublicKey from './public_key';
-import * as helper from './helper';
-import enums from '../enums';
-import util from '../util';
-import defaultConfig from '../config';
-import { unarmor } from '../encoding/armor';
+} from '../packet/index.js';
+import PrivateKey from './private_key.js';
+import PublicKey from './public_key.js';
+import * as helper from './helper.js';
+import enums from '../enums.ts';
+import * as util from '../util.ts';
+import defaultConfig from '../config.ts';
+import { unarmor } from '../encoding/armor.js';
 
 // A Key can contain the following packets
 const allowedKeyPackets = /*#__PURE__*/ util.constructAllowedPackets([
@@ -46,7 +51,7 @@ const allowedKeyPackets = /*#__PURE__*/ util.constructAllowedPackets([
 
 /**
  * Creates a PublicKey or PrivateKey depending on the packetlist in input
- * @param {PacketList} - packets to parse
+ * @param {PacketList} packetlist - packets to parse
  * @return {Key} parsed key
  * @throws if no key packet was found
  */
@@ -64,19 +69,21 @@ function createKey(packetlist) {
 
 
 /**
- * Generates a new OpenPGP key. Supports RSA and ECC keys.
+ * Generates a new OpenPGP key. Supports RSA and ECC keys, as well as the newer Curve448, Curve25519 and PQC keys.
  * By default, primary and subkeys will be of same type.
- * @param {ecc|rsa} options.type                  The primary key algorithm type: ECC or RSA
+ * @param {Object} options
+ * @param {ecc|rsa|curve448|curve25519|pqc} options.type              The primary key algorithm type: ECC, RSA, Curve448, Curve25519 (new format) or PQC.
  * @param {String}  options.curve                 Elliptic curve for ECC keys
  * @param {Integer} options.rsaBits               Number of bits for RSA keys
+ * @param {3|5}     options.securityLevel         Security level (NIST category) for PQC keys
  * @param {Array<String|Object>} options.userIDs  User IDs as strings or objects: 'Jo Doe <info@jo.com>' or { name:'Jo Doe', email:'info@jo.com' }
  * @param {String}  options.passphrase            Passphrase used to encrypt the resulting private key
  * @param {Number}  options.keyExpirationTime     (optional) Number of seconds from the key creation time after which the key expires
  * @param {Date}    options.date                  Creation date of the key and the key signatures
- * @param {Object} config - Full configuration
  * @param {Array<Object>} options.subkeys         (optional) options for each subkey, default to main key options. e.g. [{sign: true, passphrase: '123'}]
+ * @param {Object} config - Full configuration
  *                                                  sign parameter defaults to false, and indicates whether the subkey should sign rather than encrypt
- * @returns {Promise<{{ key: PrivateKey, revocationCertificate: String }}>}
+ * @returns {Promise<{ key: PrivateKey, revocationCertificate: String }>}
  * @async
  * @static
  * @private
@@ -84,7 +91,7 @@ function createKey(packetlist) {
 export async function generate(options, config) {
   options.sign = true; // primary key is always a signing key
   options = helper.sanitizeKeyOptions(options);
-  options.subkeys = options.subkeys.map((subkey, index) => helper.sanitizeKeyOptions(subkey, options));
+  options.subkeys = options.subkeys.map((subkey, index) => helper.sanitizeKeyOptions(options.subkeys[index], options));
   let promises = [helper.generateSecretKey(options, config)];
   promises = promises.concat(options.subkeys.map(options => helper.generateSecretSubkey(options, config)));
   const packets = await Promise.all(promises);
@@ -97,6 +104,7 @@ export async function generate(options, config) {
 
 /**
  * Reformats and signs an OpenPGP key with a given User ID. Currently only supports RSA keys.
+ * @param {Object} options
  * @param {PrivateKey} options.privateKey         The private key to reformat
  * @param {Array<String|Object>} options.userIDs  User IDs as strings or objects: 'Jo Doe <info@jo.com>' or { name:'Jo Doe', email:'info@jo.com' }
  * @param {String} options.passphrase             Passphrase used to encrypt the resulting private key
@@ -167,10 +175,10 @@ export async function reformat(options, config) {
  * Construct PrivateKey object from the given key packets, add certification signatures and set passphrase protection
  * The new key includes a revocation certificate that must be removed before returning the key, otherwise the key is considered revoked.
  * @param {SecretKeyPacket} secretKeyPacket
- * @param {SecretSubkeyPacket} secretSubkeyPackets
+ * @param {Array<SecretSubkeyPacket>} secretSubkeyPackets
  * @param {Object} options
  * @param {Object} config - Full configuration
- * @returns {PrivateKey}
+ * @returns {Promise<PrivateKey>}
  */
 async function wrapKeyObject(secretKeyPacket, secretSubkeyPackets, options, config) {
   // set passphrase protection
@@ -188,59 +196,80 @@ async function wrapKeyObject(secretKeyPacket, secretSubkeyPackets, options, conf
   const packetlist = new PacketList();
   packetlist.push(secretKeyPacket);
 
-  await Promise.all(options.userIDs.map(async function(userID, index) {
-    function createPreferredAlgos(algos, preferredAlgo) {
-      return [preferredAlgo, ...algos.filter(algo => algo !== preferredAlgo)];
-    }
+  function createPreferredAlgos(algos, preferredAlgo) {
+    return [preferredAlgo, ...algos.filter(algo => algo !== preferredAlgo)];
+  }
 
-    const userIDPacket = UserIDPacket.fromObject(userID);
-    const dataToSign = {};
-    dataToSign.userID = userIDPacket;
-    dataToSign.key = secretKeyPacket;
-
+  function getKeySignatureProperties() {
     const signatureProperties = {};
-    signatureProperties.signatureType = enums.signature.certGeneric;
     signatureProperties.keyFlags = [enums.keyFlags.certifyKeys | enums.keyFlags.signData];
-    signatureProperties.preferredSymmetricAlgorithms = createPreferredAlgos([
-      // prefer aes256, aes128, then aes192 (no WebCrypto support: https://www.chromium.org/blink/webcrypto#TOC-AES-support)
+    const symmetricAlgorithms = createPreferredAlgos([
+      // prefer aes256, aes128, no aes192 (no Web Crypto support in Chrome: https://www.chromium.org/blink/webcrypto#TOC-AES-support)
       enums.symmetric.aes256,
-      enums.symmetric.aes128,
-      enums.symmetric.aes192
+      enums.symmetric.aes128
     ], config.preferredSymmetricAlgorithm);
+    signatureProperties.preferredSymmetricAlgorithms = symmetricAlgorithms;
     if (config.aeadProtect) {
-      signatureProperties.preferredAEADAlgorithms = createPreferredAlgos([
+      const aeadAlgorithms = createPreferredAlgos([
+        enums.aead.gcm,
         enums.aead.eax,
         enums.aead.ocb
       ], config.preferredAEADAlgorithm);
+      signatureProperties.preferredCipherSuites = aeadAlgorithms.flatMap(aeadAlgorithm => {
+        return symmetricAlgorithms.map(symmetricAlgorithm => {
+          return [symmetricAlgorithm, aeadAlgorithm];
+        });
+      });
     }
     signatureProperties.preferredHashAlgorithms = createPreferredAlgos([
-      // prefer fast asm.js implementations (SHA-256)
+      enums.hash.sha512,
       enums.hash.sha256,
-      enums.hash.sha512
+      enums.hash.sha3_512,
+      enums.hash.sha3_256
     ], config.preferredHashAlgorithm);
     signatureProperties.preferredCompressionAlgorithms = createPreferredAlgos([
+      enums.compression.uncompressed,
       enums.compression.zlib,
-      enums.compression.zip,
-      enums.compression.uncompressed
+      enums.compression.zip
     ], config.preferredCompressionAlgorithm);
-    if (index === 0) {
-      signatureProperties.isPrimaryUserID = true;
-    }
     // integrity protection always enabled
     signatureProperties.features = [0];
     signatureProperties.features[0] |= enums.features.modificationDetection;
     if (config.aeadProtect) {
-      signatureProperties.features[0] |= enums.features.aead;
-    }
-    if (config.v5Keys) {
-      signatureProperties.features[0] |= enums.features.v5Keys;
+      signatureProperties.features[0] |= enums.features.seipdv2;
     }
     if (options.keyExpirationTime > 0) {
       signatureProperties.keyExpirationTime = options.keyExpirationTime;
       signatureProperties.keyNeverExpires = false;
     }
+    return signatureProperties;
+  }
 
-    const signaturePacket = await helper.createSignaturePacket(dataToSign, null, secretKeyPacket, signatureProperties, options.date, undefined, undefined, undefined, config);
+  if (secretKeyPacket.version === 6) { // add direct key signature with key prefs
+    const dataToSign = {
+      key: secretKeyPacket
+    };
+
+    const signatureProperties = getKeySignatureProperties();
+    signatureProperties.signatureType = enums.signature.key;
+
+    const signaturePacket = await helper.createSignaturePacket(dataToSign, [], secretKeyPacket, signatureProperties, options.date, undefined, options.signatureNotations, undefined, config);
+    packetlist.push(signaturePacket);
+  }
+
+  await Promise.all(options.userIDs.map(async function(userID, index) {
+    const userIDPacket = UserIDPacket.fromObject(userID);
+    const dataToSign = {
+      userID: userIDPacket,
+      key: secretKeyPacket
+    };
+    const signatureProperties = secretKeyPacket.version !== 6 ? getKeySignatureProperties() : {};
+    signatureProperties.signatureType = enums.signature.certPositive;
+    if (index === 0) {
+      signatureProperties.isPrimaryUserID = true;
+    }
+
+    const signaturePacket = await helper.createSignaturePacket(dataToSign, [], secretKeyPacket, signatureProperties, options.date, undefined, options.signatureNotations, undefined, config);
 
     return { userIDPacket, signaturePacket };
   })).then(list => {
@@ -264,7 +293,7 @@ async function wrapKeyObject(secretKeyPacket, secretSubkeyPackets, options, conf
   // Add revocation signature packet for creating a revocation certificate.
   // This packet should be removed before returning the key.
   const dataToSign = { key: secretKeyPacket };
-  packetlist.push(await helper.createSignaturePacket(dataToSign, null, secretKeyPacket, {
+  packetlist.push(await helper.createSignaturePacket(dataToSign, [], secretKeyPacket, {
     signatureType: enums.signature.keyRevocation,
     reasonForRevocationFlag: enums.reasonForRevocation.noReason,
     reasonForRevocationString: ''
@@ -274,12 +303,12 @@ async function wrapKeyObject(secretKeyPacket, secretSubkeyPackets, options, conf
     secretKeyPacket.clearPrivateParams();
   }
 
-  await Promise.all(secretSubkeyPackets.map(async function(secretSubkeyPacket, index) {
+  secretSubkeyPackets.map(function(secretSubkeyPacket, index) {
     const subkeyPassphrase = options.subkeys[index].passphrase;
     if (subkeyPassphrase) {
       secretSubkeyPacket.clearPrivateParams();
     }
-  }));
+  });
 
   return new PrivateKey(packetlist);
 }
@@ -318,7 +347,12 @@ export async function readKey({ armoredKey, binaryKey, config, ...rest }) {
     input = binaryKey;
   }
   const packetlist = await PacketList.fromBinary(input, allowedKeyPackets, config);
-  return createKey(packetlist);
+  const keyIndex = packetlist.indexOfTag(enums.packet.publicKey, enums.packet.secretKey);
+  if (keyIndex.length === 0) {
+    throw new Error('No key packet found');
+  }
+  const firstKeyPacketList = packetlist.slice(keyIndex[0], keyIndex[1]);
+  return createKey(firstKeyPacketList);
 }
 
 /**
@@ -355,7 +389,15 @@ export async function readPrivateKey({ armoredKey, binaryKey, config, ...rest })
     input = binaryKey;
   }
   const packetlist = await PacketList.fromBinary(input, allowedKeyPackets, config);
-  return new PrivateKey(packetlist);
+  const keyIndex = packetlist.indexOfTag(enums.packet.publicKey, enums.packet.secretKey);
+  for (let i = 0; i < keyIndex.length; i++) {
+    if (packetlist[keyIndex[i]].constructor.tag === enums.packet.publicKey) {
+      continue;
+    }
+    const firstPrivateKeyList = packetlist.slice(keyIndex[i], keyIndex[i + 1]);
+    return new PrivateKey(firstPrivateKeyList);
+  }
+  throw new Error('No secret key packet found');
 }
 
 /**
@@ -434,14 +476,17 @@ export async function readPrivateKeys({ armoredKeys, binaryKeys, config }) {
   }
   const keys = [];
   const packetlist = await PacketList.fromBinary(input, allowedKeyPackets, config);
-  const keyIndex = packetlist.indexOfTag(enums.packet.secretKey);
-  if (keyIndex.length === 0) {
-    throw new Error('No secret key packet found');
-  }
+  const keyIndex = packetlist.indexOfTag(enums.packet.publicKey, enums.packet.secretKey);
   for (let i = 0; i < keyIndex.length; i++) {
+    if (packetlist[keyIndex[i]].constructor.tag === enums.packet.publicKey) {
+      continue;
+    }
     const oneKeyList = packetlist.slice(keyIndex[i], keyIndex[i + 1]);
     const newKey = new PrivateKey(oneKeyList);
     keys.push(newKey);
+  }
+  if (keys.length === 0) {
+    throw new Error('No secret key packet found');
   }
   return keys;
 }

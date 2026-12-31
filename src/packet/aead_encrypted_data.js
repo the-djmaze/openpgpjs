@@ -1,3 +1,5 @@
+/** @access public */
+
 // OpenPGP.js - An OpenPGP implementation in javascript
 // Copyright (C) 2016 Tankred Hase
 //
@@ -15,21 +17,23 @@
 // License along with this library; if not, write to the Free Software
 // Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301  USA
 
-import * as stream from '@openpgp/web-stream-tools';
-import crypto from '../crypto';
-import enums from '../enums';
-import util from '../util';
-import defaultConfig from '../config';
-import { UnsupportedError } from './packet';
+import { clone as streamClone, parse as streamParse } from '@openpgp/web-stream-tools';
+import { cipherMode, getRandomBytes } from '../crypto/index.js';
+import enums from '../enums.ts';
+import { concat as streamConcat, constructAllowedPackets } from '../util.ts';
+import defaultConfig from '../config.ts';
+import { UnsupportedError } from './packet.js';
+import { runAEAD } from './sym_encrypted_integrity_protected_data.js';
 
-import LiteralDataPacket from './literal_data';
-import CompressedDataPacket from './compressed_data';
-import OnePassSignaturePacket from './one_pass_signature';
-import SignaturePacket from './signature';
-import PacketList from './packetlist';
+import LiteralDataPacket from './literal_data.js';
+import CompressedDataPacket from './compressed_data.js';
+import OnePassSignaturePacket from './one_pass_signature.js';
+import SignaturePacket from './signature.js';
+import PacketList from './packetlist.js';
+import { MessageGrammarValidator } from './grammar.ts';
 
 // An AEAD-encrypted Data packet can contain the following packet types
-const allowedPackets = /*#__PURE__*/ util.constructAllowedPackets([
+const allowedPackets = /*#__PURE__*/ constructAllowedPackets([
   LiteralDataPacket,
   CompressedDataPacket,
   OnePassSignaturePacket,
@@ -68,7 +72,7 @@ class AEADEncryptedDataPacket {
    * @throws {Error} on parsing failure
    */
   async read(bytes) {
-    await stream.parse(bytes, async reader => {
+    await streamParse(bytes, async reader => {
       const version = await reader.readByte();
       if (version !== VERSION) { // The only currently defined value is 1.
         throw new UnsupportedError(`Version ${version} of the AEAD-encrypted data packet is not supported.`);
@@ -77,7 +81,7 @@ class AEADEncryptedDataPacket {
       this.aeadAlgorithm = await reader.readByte();
       this.chunkSizeByte = await reader.readByte();
 
-      const mode = crypto.getAEADMode(this.aeadAlgorithm);
+      const mode = cipherMode.getAEADMode(this.aeadAlgorithm, true);
       this.iv = await reader.readBytes(mode.ivLength);
       this.encrypted = reader.remainder();
     });
@@ -88,7 +92,7 @@ class AEADEncryptedDataPacket {
    * @returns {Uint8Array | ReadableStream<Uint8Array>} The encrypted payload.
    */
   write() {
-    return util.concat([new Uint8Array([this.version, this.cipherAlgorithm, this.aeadAlgorithm, this.chunkSizeByte]), this.iv, this.encrypted]);
+    return streamConcat([new Uint8Array([this.version, this.cipherAlgorithm, this.aeadAlgorithm, this.chunkSizeByte]), this.iv, this.encrypted]);
   }
 
   /**
@@ -101,9 +105,10 @@ class AEADEncryptedDataPacket {
    */
   async decrypt(sessionKeyAlgorithm, key, config = defaultConfig) {
     this.packets = await PacketList.fromBinary(
-      await this.crypt('decrypt', key, stream.clone(this.encrypted)),
+      await runAEAD(this, 'decrypt', key, streamClone(this.encrypted)),
       allowedPackets,
-      config
+      config,
+      new MessageGrammarValidator()
     );
   }
 
@@ -118,90 +123,11 @@ class AEADEncryptedDataPacket {
   async encrypt(sessionKeyAlgorithm, key, config = defaultConfig) {
     this.cipherAlgorithm = sessionKeyAlgorithm;
 
-    const { ivLength } = crypto.getAEADMode(this.aeadAlgorithm);
-    this.iv = crypto.random.getRandomBytes(ivLength); // generate new random IV
+    const { ivLength } = cipherMode.getAEADMode(this.aeadAlgorithm, true);
+    this.iv = getRandomBytes(ivLength); // generate new random IV
     this.chunkSizeByte = config.aeadChunkSizeByte;
     const data = this.packets.write();
-    this.encrypted = await this.crypt('encrypt', key, data);
-  }
-
-  /**
-   * En/decrypt the payload.
-   * @param {encrypt|decrypt} fn - Whether to encrypt or decrypt
-   * @param {Uint8Array} key - The session key used to en/decrypt the payload
-   * @param {Uint8Array | ReadableStream<Uint8Array>} data - The data to en/decrypt
-   * @returns {Promise<Uint8Array | ReadableStream<Uint8Array>>}
-   * @async
-   */
-  async crypt(fn, key, data) {
-    const mode = crypto.getAEADMode(this.aeadAlgorithm);
-    const modeInstance = await mode(this.cipherAlgorithm, key);
-    const tagLengthIfDecrypting = fn === 'decrypt' ? mode.tagLength : 0;
-    const tagLengthIfEncrypting = fn === 'encrypt' ? mode.tagLength : 0;
-    const chunkSize = 2 ** (this.chunkSizeByte + 6) + tagLengthIfDecrypting; // ((uint64_t)1 << (c + 6))
-    const adataBuffer = new ArrayBuffer(21);
-    const adataArray = new Uint8Array(adataBuffer, 0, 13);
-    const adataTagArray = new Uint8Array(adataBuffer);
-    const adataView = new DataView(adataBuffer);
-    const chunkIndexArray = new Uint8Array(adataBuffer, 5, 8);
-    adataArray.set([0xC0 | AEADEncryptedDataPacket.tag, this.version, this.cipherAlgorithm, this.aeadAlgorithm, this.chunkSizeByte], 0);
-    let chunkIndex = 0;
-    let latestPromise = Promise.resolve();
-    let cryptedBytes = 0;
-    let queuedBytes = 0;
-    const iv = this.iv;
-    return stream.transformPair(data, async (readable, writable) => {
-      if (util.isStream(readable) !== 'array') {
-        const buffer = new stream.TransformStream({}, {
-          highWaterMark: util.getHardwareConcurrency() * 2 ** (this.chunkSizeByte + 6),
-          size: array => array.length
-        });
-        stream.pipe(buffer.readable, writable);
-        writable = buffer.writable;
-      }
-      const reader = stream.getReader(readable);
-      const writer = stream.getWriter(writable);
-      try {
-        while (true) {
-          let chunk = await reader.readBytes(chunkSize + tagLengthIfDecrypting) || new Uint8Array();
-          const finalChunk = chunk.subarray(chunk.length - tagLengthIfDecrypting);
-          chunk = chunk.subarray(0, chunk.length - tagLengthIfDecrypting);
-          let cryptedPromise;
-          let done;
-          if (!chunkIndex || chunk.length) {
-            reader.unshift(finalChunk);
-            cryptedPromise = modeInstance[fn](chunk, mode.getNonce(iv, chunkIndexArray), adataArray);
-            queuedBytes += chunk.length - tagLengthIfDecrypting + tagLengthIfEncrypting;
-          } else {
-            // After the last chunk, we either encrypt a final, empty
-            // data chunk to get the final authentication tag or
-            // validate that final authentication tag.
-            adataView.setInt32(13 + 4, cryptedBytes); // Should be setInt64(13, ...)
-            cryptedPromise = modeInstance[fn](finalChunk, mode.getNonce(iv, chunkIndexArray), adataTagArray);
-            queuedBytes += tagLengthIfEncrypting;
-            done = true;
-          }
-          cryptedBytes += chunk.length - tagLengthIfDecrypting;
-          // eslint-disable-next-line no-loop-func
-          latestPromise = latestPromise.then(() => cryptedPromise).then(async crypted => {
-            await writer.ready;
-            await writer.write(crypted);
-            queuedBytes -= crypted.length;
-          }).catch(err => writer.abort(err));
-          if (done || queuedBytes > writer.desiredSize) {
-            await latestPromise; // Respect backpressure
-          }
-          if (!done) {
-            adataView.setInt32(5 + 4, ++chunkIndex); // Should be setInt64(5, ...)
-          } else {
-            await writer.close();
-            break;
-          }
-        }
-      } catch (e) {
-        await writer.abort(e);
-      }
-    });
+    this.encrypted = await runAEAD(this, 'encrypt', key, data);
   }
 }
 

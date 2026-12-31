@@ -1,4 +1,4 @@
-/* globals openpgp: true */
+/* globals openpgp, importScripts */
 
 importScripts('../../dist/openpgp.js');
 

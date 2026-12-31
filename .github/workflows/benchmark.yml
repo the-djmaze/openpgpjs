@@ -8,27 +8,33 @@ jobs:
   benchmark:
     name: Time and memory usage benchmark
     runs-on: ubuntu-latest
+    permissions:
+      pull-requests: write # allow comments
 
     steps:
       # check out pull request branch
-      - uses: actions/checkout@v3
+      - uses: actions/checkout@v7
         with:
           path: pr
       # check out main branch (to compare performance)
-      - uses: actions/checkout@v3
+      - uses: actions/checkout@v7
         with:
           ref: main
           path: main
-      - uses: actions/setup-node@v3
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: main/package.json
+          package-manager-cache: false # enabled by default with `devEngine.packageManager`
+      - run: npm install -g "npm@$(node -p 'require("./main/package.json").devEngines.packageManager.version')"
 
       - name: Run pull request time benchmark
-        run: cd pr && npm install && npm run --silent benchmark-time > benchmarks.txt && cat benchmarks.txt
+        run: cd pr && npm ci --ignore-scripts && npm run build -- --config-build-only=node && npm run --silent benchmark-time > benchmarks.txt && cat benchmarks.txt
 
       - name: Run pull request memory usage benchmark
         run: cd pr && npm run --silent benchmark-memory-usage > memory_usage.txt && cat memory_usage.txt
 
       - name: Run time benchmark on main (baseline)
-        run: cd main && npm install && npm run --silent benchmark-time > benchmarks.txt && cat benchmarks.txt
+        run: cd main && npm ci --ignore-scripts && npm run build -- --config-build-only=node && npm run --silent benchmark-time > benchmarks.txt && cat benchmarks.txt
 
       - name: Run memory usage benchmark on main (baseline)
         run: cd main && npm run --silent benchmark-memory-usage > memory_usage.txt && cat memory_usage.txt

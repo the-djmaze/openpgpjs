@@ -1,8 +1,9 @@
-const BN = require('bn.js');
-const { use: chaiUse, expect } = require('chai');
-chaiUse(require('chai-as-promised'));
+import { use as chaiUse, expect } from 'chai';
+import chaiAsPromised from 'chai-as-promised'; // eslint-disable-line import-x/newline-after-import
+chaiUse(chaiAsPromised);
 
-const openpgp = typeof window !== 'undefined' && window.openpgp ? window.openpgp : require('../..');
+import openpgp from '../initOpenpgp.js';
+import { bigIntToUint8Array, modExp, uint8ArrayToBigInt } from '../../src/crypto/biginteger.ts';
 
 const armoredDSAKey = `-----BEGIN PGP PRIVATE KEY BLOCK-----
 
@@ -80,17 +81,19 @@ async function cloneKeyPacket(key) {
 }
 
 async function generatePrivateKeyObject(options) {
-  const config = { rejectCurves: new Set() };
+  const config = { rejectCurves: new Set(), ...options.config };
   const { privateKey } = await openpgp.generateKey({ ...options, userIDs: [{ name: 'Test', email: 'test@test.com' }], format: 'object', config });
   return privateKey;
 }
 
 /* eslint-disable no-invalid-this */
-module.exports = () => {
+export default () => {
   describe('EdDSA parameter validation (legacy format)', function() {
     let eddsaKey;
+    let anotherEddsaKey;
     before(async () => {
-      eddsaKey = await generatePrivateKeyObject({ curve: 'ed25519' });
+      eddsaKey = await generatePrivateKeyObject({ curve: 'ed25519Legacy' });
+      anotherEddsaKey = await generatePrivateKeyObject({ curve: 'ed25519Legacy' });
     });
 
     it('EdDSA params should be valid', async function() {
@@ -99,11 +102,10 @@ module.exports = () => {
 
     it('detect invalid edDSA Q', async function() {
       const eddsaKeyPacket = await cloneKeyPacket(eddsaKey);
-      const Q = eddsaKeyPacket.publicParams.Q;
-      Q[0]++;
+      eddsaKeyPacket.publicParams.Q = anotherEddsaKey.keyPacket.publicParams.Q;
       await expect(eddsaKeyPacket.validate()).to.be.rejectedWith('Key is invalid');
 
-      const infQ = new Uint8Array(Q.length);
+      const infQ = new Uint8Array(eddsaKeyPacket.publicParams.Q.length);
       eddsaKeyPacket.publicParams.Q = infQ;
       await expect(eddsaKeyPacket.validate()).to.be.rejectedWith('Key is invalid');
     });
@@ -114,9 +116,9 @@ module.exports = () => {
     let ecdhKey;
     let ecdsaKey;
     before(async () => {
-      eddsaKey = await generatePrivateKeyObject({ curve: 'ed25519' });
+      eddsaKey = await generatePrivateKeyObject({ curve: 'ed25519Legacy' });
       ecdhKey = eddsaKey.subkeys[0];
-      ecdsaKey = await generatePrivateKeyObject({ curve: 'p256' });
+      ecdsaKey = await generatePrivateKeyObject({ curve: 'nistP256' });
     });
 
     it('EdDSA params are not valid for ECDH', async function() {
@@ -192,18 +194,24 @@ module.exports = () => {
     });
   });
 
-  const curves = ['curve25519', 'p256', 'p384', 'p521', 'secp256k1', 'brainpoolP256r1', 'brainpoolP384r1', 'brainpoolP512r1'];
+  const curves = ['curve25519Legacy', 'nistP256', 'nistP384', 'nistP521', 'secp256k1', 'brainpoolP256r1', 'brainpoolP384r1', 'brainpoolP512r1'];
   curves.forEach(curve => {
     describe(`ECC ${curve} parameter validation`, () => {
       let ecdsaKey;
       let ecdhKey;
+      let anotherEcdsaKey;
+      let anotherEcdhKey;
       before(async () => {
-        if (curve !== 'curve25519') {
+        if (curve !== 'curve25519Legacy') {
           ecdsaKey = await generatePrivateKeyObject({ curve });
           ecdhKey = ecdsaKey.subkeys[0];
+          anotherEcdsaKey = await generatePrivateKeyObject({ curve });
+          anotherEcdhKey = anotherEcdsaKey.subkeys[0];
         } else {
-          const eddsaKey = await generatePrivateKeyObject({ curve: 'ed25519' });
+          const eddsaKey = await generatePrivateKeyObject({ curve: 'ed25519Legacy' });
           ecdhKey = eddsaKey.subkeys[0];
+          const anotherEddsaKey = await generatePrivateKeyObject({ curve: 'ed25519Legacy' });
+          anotherEcdhKey = anotherEddsaKey.subkeys[0];
         }
       });
 
@@ -219,10 +227,9 @@ module.exports = () => {
           this.skip();
         }
         const keyPacket = await cloneKeyPacket(ecdsaKey);
-        const Q = keyPacket.publicParams.Q;
-        Q[16]++;
+        keyPacket.publicParams.Q = anotherEcdsaKey.keyPacket.publicParams.Q;
         await expect(keyPacket.validate()).to.be.rejectedWith('Key is invalid');
-        const infQ = new Uint8Array(Q.length);
+        const infQ = new Uint8Array(anotherEcdsaKey.keyPacket.publicParams.Q.length);
         infQ[0] = 4;
         keyPacket.publicParams.Q = infQ;
         await expect(keyPacket.validate()).to.be.rejectedWith('Key is invalid');
@@ -234,11 +241,10 @@ module.exports = () => {
 
       it(`ECDH ${curve} - detect invalid Q`, async function() {
         const keyPacket = await cloneKeyPacket(ecdhKey);
-        const Q = keyPacket.publicParams.Q;
-        Q[16]++;
+        keyPacket.publicParams.Q = anotherEcdhKey.keyPacket.publicParams.Q;
         await expect(keyPacket.validate()).to.be.rejectedWith('Key is invalid');
 
-        const infQ = new Uint8Array(Q.length);
+        const infQ = new Uint8Array(keyPacket.publicParams.Q.length);
         keyPacket.publicParams.Q = infQ;
         infQ[0] = 4;
         await expect(keyPacket.validate()).to.be.rejectedWith('Key is invalid');
@@ -246,10 +252,56 @@ module.exports = () => {
     });
   });
 
+  // new EdDSA/XECDH algos
+  ['25519', '448'].forEach(curveID => {
+    describe(`Ed${curveID}/X${curveID} parameter validation`, function() {
+      let eddsaKey;
+      let ecdhXKey;
+      let anotherEddsaKey;
+      let anotherEcdhXKey;
+      before(async () => {
+        eddsaKey = await generatePrivateKeyObject({ type: `curve${curveID}` });
+        ecdhXKey = eddsaKey.subkeys[0];
+        anotherEddsaKey = await generatePrivateKeyObject({ type: `curve${curveID}` });
+        anotherEcdhXKey = anotherEddsaKey.subkeys[0];
+      });
+
+      it(`Ed${curveID} params should be valid`, async function() {
+        await expect(eddsaKey.keyPacket.validate()).to.not.be.rejected;
+      });
+
+      it(`detect invalid Ed${curveID} public point`, async function() {
+        const eddsaKeyPacket = await cloneKeyPacket(eddsaKey);
+        eddsaKeyPacket.publicParams.A = anotherEddsaKey.keyPacket.publicParams.A;
+        await expect(eddsaKeyPacket.validate()).to.be.rejectedWith('Key is invalid');
+
+        const infA = new Uint8Array(eddsaKeyPacket.publicParams.A.length);
+        eddsaKeyPacket.publicParams.A = infA;
+        await expect(eddsaKeyPacket.validate()).to.be.rejectedWith('Key is invalid');
+      });
+
+      it(`X${curveID} params should be valid`, async function() {
+        await expect(ecdhXKey.keyPacket.validate()).to.not.be.rejected;
+      });
+
+      it(`detect invalid X${curveID} public point`, async function() {
+        const ecdhXKeyPacket = await cloneKeyPacket(ecdhXKey);
+        ecdhXKeyPacket.publicParams.A = anotherEcdhXKey.keyPacket.publicParams.A;
+        await expect(ecdhXKeyPacket.validate()).to.be.rejectedWith('Key is invalid');
+
+        const infA = new Uint8Array(ecdhXKeyPacket.publicParams.A.length);
+        ecdhXKeyPacket.publicParams.A = infA;
+        await expect(ecdhXKeyPacket.validate()).to.be.rejectedWith('Key is invalid');
+      });
+    });
+  });
+
   describe('RSA parameter validation', function() {
     let rsaKey;
+    let anotherRsaKey;
     before(async () => {
       rsaKey = await generatePrivateKeyObject({ type: 'rsa', rsaBits: 2048 });
+      anotherRsaKey = await generatePrivateKeyObject({ type: 'rsa', rsaBits: 2048 });
     });
 
     it('generated RSA params are valid', async function() {
@@ -258,15 +310,56 @@ module.exports = () => {
 
     it('detect invalid RSA n', async function() {
       const keyPacket = await cloneKeyPacket(rsaKey);
-      const n = keyPacket.publicParams.n;
-      n[0]++;
+      keyPacket.publicParams.n = anotherRsaKey.keyPacket.publicParams.n;
       await expect(keyPacket.validate()).to.be.rejectedWith('Key is invalid');
     });
 
     it('detect invalid RSA e', async function() {
       const keyPacket = await cloneKeyPacket(rsaKey);
       const e = keyPacket.publicParams.e;
-      e[0]++;
+      e[0]++; // e is hard-coded so we don't take it from `anotherRsaKey`
+      await expect(keyPacket.validate()).to.be.rejectedWith('Key is invalid');
+    });
+  });
+
+  describe('PQC parameter validation', function() {
+    let pqcSigningKey;
+    let pqcEncryptionSubkey;
+    before(async () => {
+      pqcSigningKey = await generatePrivateKeyObject({ type: 'pqc', config: { v6Keys: true } });
+      pqcEncryptionSubkey = pqcSigningKey.subkeys[0];
+    });
+
+    it('generated params are valid', async function() {
+      await expect(pqcSigningKey.keyPacket.validate()).to.not.be.rejected;
+      await expect(pqcEncryptionSubkey.keyPacket.validate()).to.not.be.rejected;
+    });
+
+    it('detect invalid ML-KEM public key part', async function() {
+      const keyPacket = await cloneKeyPacket(pqcEncryptionSubkey);
+      const { mlkemPublicKey } = keyPacket.publicParams;
+      mlkemPublicKey[0]++;
+      await expect(keyPacket.validate()).to.be.rejectedWith('Key is invalid');
+    });
+
+    it('detect invalid ECC-KEM key part', async function() {
+      const keyPacket = await cloneKeyPacket(pqcEncryptionSubkey);
+      const { eccPublicKey } = keyPacket.publicParams;
+      eccPublicKey[0]++;
+      await expect(keyPacket.validate()).to.be.rejectedWith('Key is invalid');
+    });
+
+    it('detect invalid ML-DSA public key part', async function() {
+      const keyPacket = await cloneKeyPacket(pqcSigningKey);
+      const { mldsaPublicKey } = keyPacket.publicParams;
+      mldsaPublicKey[0]++;
+      await expect(keyPacket.validate()).to.be.rejectedWith('Key is invalid');
+    });
+
+    it('detect invalid ECC part', async function() {
+      const keyPacket = await cloneKeyPacket(pqcSigningKey);
+      const { eccPublicKey } = keyPacket.publicParams;
+      eccPublicKey[0]++;
       await expect(keyPacket.validate()).to.be.rejectedWith('Key is invalid');
     });
   });
@@ -345,14 +438,14 @@ module.exports = () => {
 
     it('detect g with small order', async function() {
       const keyPacket = await cloneKeyPacket(egKey);
-      const p = keyPacket.publicParams.p;
-      const g = keyPacket.publicParams.g;
+      const { p, g } = keyPacket.publicParams;
 
-      const pBN = new BN(p);
-      const gModP = new BN(g).toRed(new BN.red(pBN));
+      const _1n = BigInt(1);
+      const pBN = uint8ArrayToBigInt(p);
+      const gBN = uint8ArrayToBigInt(g);
       // g**(p-1)/2 has order 2
-      const gOrd2 = gModP.redPow(pBN.subn(1).shrn(1));
-      keyPacket.publicParams.g = gOrd2.toArrayLike(Uint8Array, 'be');
+      const gOrd2 = modExp(gBN, (pBN - _1n) >> _1n, pBN);
+      keyPacket.publicParams.g = bigIntToUint8Array(gOrd2);
       await expect(keyPacket.validate()).to.be.rejectedWith('Key is invalid');
     });
   });

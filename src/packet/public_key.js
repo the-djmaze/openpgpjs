@@ -1,3 +1,5 @@
+/** @access public */
+
 // GPG4Browsers - An OpenPGP implementation in javascript
 // Copyright (C) 2011 Recurity Labs GmbH
 //
@@ -15,12 +17,12 @@
 // License along with this library; if not, write to the Free Software
 // Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301  USA
 
-import KeyID from '../type/keyid';
-import defaultConfig from '../config';
-import crypto from '../crypto';
-import enums from '../enums';
-import util from '../util';
-import { UnsupportedError } from './packet';
+import KeyID from '../type/keyid.js';
+import defaultConfig from '../config.ts';
+import { computeDigest, parsePublicKeyParams, serializeParams } from '../crypto/index.js';
+import enums from '../enums.ts';
+import * as util from '../util.ts';
+import { UnsupportedError } from './packet.js';
 
 /**
  * Implementation of the Key Material Packet (Tag 5,6,7,14)
@@ -47,7 +49,7 @@ class PublicKeyPacket {
      * Packet version
      * @type {Integer}
      */
-    this.version = config.v5Keys ? 5 : 4;
+    this.version = config.v6Keys ? 6 : 4;
     /**
      * Key creation date.
      * @type {Date}
@@ -101,15 +103,18 @@ class PublicKeyPacket {
   /**
    * Internal Parser for public keys as specified in {@link https://tools.ietf.org/html/rfc4880#section-5.5.2|RFC 4880 section 5.5.2 Public-Key Packet Formats}
    * @param {Uint8Array} bytes - Input array to read the packet from
-   * @returns {Object} This object with attributes set by the parser
+   * @returns {Promise<number>} The number of bytes read from `bytes`
    * @async
    */
-  async read(bytes) {
+  async read(bytes, config = defaultConfig) {
     let pos = 0;
-    // A one-octet version number (3, 4 or 5).
+    // A one-octet version number (4, 5 or 6).
     this.version = bytes[pos++];
+    if (this.version === 5 && !config.enableParsingV5Entities) {
+      throw new UnsupportedError('Support for parsing v5 entities is disabled; turn on `config.enableParsingV5Entities` if needed');
+    }
 
-    if (this.version === 4 || this.version === 5) {
+    if (this.version === 4 || this.version === 5 || this.version === 6) {
       // - A four-octet number denoting the time that the key was created.
       this.created = util.readDate(bytes.subarray(pos, pos + 4));
       pos += 4;
@@ -117,13 +122,32 @@ class PublicKeyPacket {
       // - A one-octet number denoting the public-key algorithm of this key.
       this.algorithm = bytes[pos++];
 
-      if (this.version === 5) {
+      if (this.version >= 5) {
         // - A four-octet scalar octet count for the following key material.
         pos += 4;
       }
 
       // - A series of values comprising the key material.
-      const { read, publicParams } = crypto.parsePublicKeyParams(this.algorithm, bytes.subarray(pos));
+      const { read, publicParams } = parsePublicKeyParams(this.algorithm, bytes.subarray(pos));
+      // The deprecated OIDs for Ed25519Legacy and Curve25519Legacy are used in legacy version 4 keys and signatures.
+      // Implementations MUST NOT accept or generate v6 key material using the deprecated OIDs.
+      if (
+        this.version === 6 &&
+        publicParams.oid && (
+          publicParams.oid.getName() === enums.curve.curve25519Legacy ||
+          publicParams.oid.getName() === enums.curve.ed25519Legacy
+        )
+      ) {
+        throw new Error('Legacy curve25519 cannot be used with v6 keys');
+      }
+      // The composite ML-DSA + EdDSA schemes MUST be used only with v6 keys.
+      if (this.version !== 6 && (this.algorithm === enums.publicKey.mldsa65Ed25519 || this.algorithm === enums.publicKey.mldsa87Ed448)) {
+        throw new Error('Unexpected key version: ML-DSA algorithms can only be used with v6 keys');
+      }
+      // The composite ML-KEM-1024 + X448 (algorithm ID 36) MUST be used only with v6 keys
+      if (this.version !== 6 && this.algorithm === enums.publicKey.mlkem1024X448) {
+        throw new Error('Unexpected key version: ML-KEM-1024 + X448 can only be used with v6 keys');
+      }
       this.publicParams = publicParams;
       pos += read;
 
@@ -146,8 +170,8 @@ class PublicKeyPacket {
     // A one-octet number denoting the public-key algorithm of this key
     arr.push(new Uint8Array([this.algorithm]));
 
-    const params = crypto.serializeParams(this.algorithm, this.publicParams);
-    if (this.version === 5) {
+    const params = serializeParams(this.algorithm, this.publicParams);
+    if (this.version >= 5) {
       // A four-octet scalar octet count for the following key material
       arr.push(util.writeNumber(params.length, 4));
     }
@@ -163,10 +187,9 @@ class PublicKeyPacket {
   writeForHash(version) {
     const bytes = this.writePublicKey();
 
-    if (version === 5) {
-      return util.concatUint8Array([new Uint8Array([0x9A]), util.writeNumber(bytes.length, 4), bytes]);
-    }
-    return util.concatUint8Array([new Uint8Array([0x99]), util.writeNumber(bytes.length, 2), bytes]);
+    const versionOctet = 0x95 + version;
+    const lengthOctets = version >= 5 ? 4 : 2;
+    return util.concatUint8Array([new Uint8Array([versionOctet]), util.writeNumber(bytes.length, lengthOctets), bytes]);
   }
 
   /**
@@ -201,7 +224,7 @@ class PublicKeyPacket {
     await this.computeFingerprint();
     this.keyID = new KeyID();
 
-    if (this.version === 5) {
+    if (this.version >= 5) {
       this.keyID.read(this.fingerprint.subarray(0, 8));
     } else if (this.version === 4) {
       this.keyID.read(this.fingerprint.subarray(12, 20));
@@ -216,10 +239,10 @@ class PublicKeyPacket {
   async computeFingerprint() {
     const toHash = this.writeForHash(this.version);
 
-    if (this.version === 5) {
-      this.fingerprint = await crypto.hash.sha256(toHash);
+    if (this.version >= 5) {
+      this.fingerprint = await computeDigest(enums.hash.sha256, toHash);
     } else if (this.version === 4) {
-      this.fingerprint = await crypto.hash.sha1(toHash);
+      this.fingerprint = await computeDigest(enums.hash.sha1, toHash);
     } else {
       throw new Error('Unsupported key version');
     }
@@ -251,7 +274,7 @@ class PublicKeyPacket {
 
   /**
    * Returns algorithm information
-   * @returns {Object} An object of the form {algorithm: String, bits:int, curve:String}.
+   * @returns {Object} An object of the form {algorithm: String, bits:int, curve:String, securityLevel:int}.
    */
   getAlgorithmInfo() {
     const result = {};
@@ -263,6 +286,19 @@ class PublicKeyPacket {
     } else if (this.publicParams.oid) {
       result.curve = this.publicParams.oid.getName();
     }
+    // NIST security category of the PQC component
+    switch (this.algorithm) {
+      case enums.publicKey.mldsa65Ed25519:
+      case enums.publicKey.mlkem768X25519:
+        result.securityLevel = 3;
+        break;
+      case enums.publicKey.mldsa87Ed448:
+      case enums.publicKey.mlkem1024X448:
+        result.securityLevel = 5;
+        break;
+      default:
+        break;
+    }
     return result;
   }
 }
@@ -271,12 +307,14 @@ class PublicKeyPacket {
  * Alias of read()
  * @see PublicKeyPacket#read
  */
+// eslint-disable-next-line @typescript-eslint/unbound-method
 PublicKeyPacket.prototype.readPublicKey = PublicKeyPacket.prototype.read;
 
 /**
  * Alias of write()
  * @see PublicKeyPacket#write
  */
+// eslint-disable-next-line @typescript-eslint/unbound-method
 PublicKeyPacket.prototype.writePublicKey = PublicKeyPacket.prototype.write;
 
 export default PublicKeyPacket;

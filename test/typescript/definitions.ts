@@ -7,21 +7,27 @@
  */
 import { ReadableStream as WebReadableStream } from 'web-streams-polyfill';
 import { createReadStream } from 'fs';
+import { Readable as NodeNativeReadableStream } from 'stream';
 
 import { expect } from 'chai';
 import {
-  generateKey, readKey, readKeys, readPrivateKey, PrivateKey, Key, PublicKey, revokeKey,
+  generateKey, readKey, readKeys, readPrivateKey, PrivateKey, type Key, PublicKey, revokeKey,
   readMessage, createMessage, Message, createCleartextMessage,
   encrypt, decrypt, sign, verify, config, enums,
   generateSessionKey, encryptSessionKey, decryptSessionKeys,
-  LiteralDataPacket, PacketList, CompressedDataPacket, PublicKeyPacket, PublicSubkeyPacket, SecretKeyPacket, SecretSubkeyPacket, CleartextMessage,
-  WebStream, NodeStream,
-} from '../..';
+  LiteralDataPacket, PacketList, CompressedDataPacket, SymEncryptedIntegrityProtectedDataPacket, type PublicKeyPacket, PublicSubkeyPacket, SecretKeyPacket, SecretSubkeyPacket, CleartextMessage,
+  type WebStream, type NodeWebStream
+} from 'openpgp';
 
 (async () => {
 
   // Generate keys
-  const keyOptions = { userIDs: [{ email: 'user@corp.co' }], config: { v5Keys: true } };
+  const keyOptions = {
+    type: 'curve25519' as const,
+    userIDs: [{ email: 'user@corp.co' }],
+    subkeys: [{ type: 'rsa' as const, sign: false }],
+    config: { v6Keys: true }
+  };
   const { privateKey: privateKeyArmored, publicKey: publicKeyArmored } = await generateKey(keyOptions);
   const { privateKey: privateKeyBinary } = await generateKey({ ...keyOptions, format: 'binary' });
   const { privateKey, publicKey, revocationCertificate } = await generateKey({ ...keyOptions, format: 'object' });
@@ -30,6 +36,22 @@ import {
   expect(typeof revocationCertificate).to.equal('string');
   const privateKeys = [privateKey];
   const publicKeys = [privateKey.toPublic()];
+  await publicKey.getVerificationKey(publicKey.getKeyID());
+  await publicKey.getCertificationVerificationKey(publicKey.getKeyID());
+  // @ts-expect-error key ID is required
+  try { await publicKey.getVerificationKey(); } catch {}
+  // @ts-expect-error key ID is required
+  try { await publicKey.getCertificationVerificationKey(); } catch {}
+
+  // Generate PQC keys with a given security level
+  const { privateKey: pqcPrivateKey } = await generateKey({
+    type: 'pqc', securityLevel: 5, userIDs: [{ email: 'user@corp.co' }], subkeys: [{ securityLevel: 3 }], config: { v6Keys: true }, format: 'object'
+  });
+  expect(pqcPrivateKey.getAlgorithmInfo().algorithm).to.equal('mldsa87Ed448');
+  expect(pqcPrivateKey.getAlgorithmInfo().securityLevel).to.equal(5);
+  await privateKey.addSubkey({ type: 'pqc', securityLevel: 5 });
+  // @ts-expect-error for unsupported security level
+  try { await generateKey({ type: 'pqc', securityLevel: 4, userIDs: [{ email: 'user@corp.co' }], config: { v6Keys: true } }); } catch {}
 
   // Parse keys
   expect(await readKeys({ armoredKeys: publicKeyArmored })).to.have.lengthOf(1);
@@ -41,7 +63,7 @@ import {
   const parsedBinaryPrivateKey: PrivateKey = await readPrivateKey({ binaryKey: privateKeyBinary });
   expect(parsedBinaryPrivateKey.isPrivate()).to.be.true;
   // a generic Key can be directly used as PublicKey, since both classes have the same properties
-  // eslint-disable-next-line no-unused-vars
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
   const unusedPublicKey: PublicKey = parsedKey;
 
   // Check PrivateKey type inference
@@ -49,23 +71,28 @@ import {
     expect(parsedKey.isDecrypted()).to.be.true;
   } else {
     // @ts-expect-error isDecrypted is not defined for public keys
-    try { parsedKey.isDecrypted(); } catch (e) {}
+    try { parsedKey.isDecrypted(); } catch {}
   }
   (await privateKey.update(privateKey)).isDecrypted();
   (await privateKey.toPublic().update(privateKey)).isDecrypted();
   // @ts-expect-error isDecrypted is not defined for public keys
-  try { (await privateKey.toPublic().update(privateKey.toPublic())).isDecrypted(); } catch (e) {}
+  try { (await privateKey.toPublic().update(privateKey.toPublic())).isDecrypted(); } catch {}
+
+  // Clear decrypted private key material
+  (await readPrivateKey({ armoredKey: privateKeyArmored })).clearPrivateParams();
+  // @ts-expect-error clearPrivateParams is not defined for public keys
+  try { privateKey.toPublic().clearPrivateParams(); } catch {}
 
   // Revoke keys
   await revokeKey({ key: privateKey });
   // @ts-expect-error for missing revocation certificate
-  try { await revokeKey({ key: publicKey }); } catch (e) {}
+  try { await revokeKey({ key: publicKey }); } catch {}
   const { privateKey: revokedPrivateKey, publicKey: revokedPublicKey } = await revokeKey({ key: privateKey, revocationCertificate, format: 'object' });
   expect(revokedPrivateKey).to.be.instanceOf(PrivateKey);
   expect(revokedPublicKey).to.be.instanceOf(PublicKey);
   const revokedKeyPair = await revokeKey({ key: publicKey, revocationCertificate, format: 'object' });
   // @ts-expect-error for null private key
-  try { revokedKeyPair.privateKey.armor(); } catch (e) {}
+  try { revokedKeyPair.privateKey.armor(); } catch {}
   expect(revokedKeyPair.privateKey).to.be.null;
   expect(revokedKeyPair.publicKey).to.be.instanceOf(PublicKey);
 
@@ -98,6 +125,8 @@ import {
   expect(encryptedBinaryObject).to.be.instanceOf(Message);
   const encryptedTextObject: Message<string> = await encrypt({ encryptionKeys: publicKeys, message: textMessage, format: 'object' });
   expect(encryptedTextObject).to.be.instanceOf(Message);
+  const seipdPacket = encryptedTextObject.packets.findPacket(enums.packet.symEncryptedIntegrityProtectedData) as SymEncryptedIntegrityProtectedDataPacket;
+  expect(seipdPacket).to.be.instanceOf(SymEncryptedIntegrityProtectedDataPacket);
 
   // Session key functions
   // Get session keys from encrypted message
@@ -117,16 +146,16 @@ import {
   const verifiedCleartextData: string = verificationResult.data;
   expect(verifiedCleartextData).to.equal(cleartextMessage.getText());
   // @ts-expect-error Binary output not available for cleartext messages
-  try { await verify({ message: cleartextMessage, verificationKeys: publicKey, format: 'binary' }) } catch (e) {}
+  try { await verify({ message: cleartextMessage, verificationKeys: publicKey, format: 'binary' }) } catch {}
 
   const clearSignedArmor = await sign({ signingKeys: privateKeys, message: cleartextMessage });
   expect(clearSignedArmor).to.include('-----BEGIN PGP SIGNED MESSAGE-----');
   const clearSignedObject: CleartextMessage = await sign({ signingKeys: privateKeys, message: cleartextMessage, format: 'object' });
   expect(clearSignedObject).to.be.instanceOf(CleartextMessage);
   // @ts-expect-error PublicKey not assignable to PrivateKey
-  try { await sign({ signingKeys: publicKeys, message: cleartextMessage }); } catch (e) {}
+  try { await sign({ signingKeys: publicKeys, message: cleartextMessage }); } catch {}
   // @ts-expect-error Key not assignable to PrivateKey
-  try { await sign({ signingKeys: parsedKey, message: cleartextMessage }); } catch (e) {}
+  try { await sign({ signingKeys: parsedKey, message: cleartextMessage }); } catch {}
 
   // Sign text message (armored)
   const textSignedArmor: string = await sign({ signingKeys: privateKeys, message: textMessage });
@@ -141,12 +170,15 @@ import {
   expect(textSignedObject).to.be.instanceOf(Message);
 
   // Sign text message (armored)
-  const textSignedWithNotations: string = await sign({ signingKeys: privateKeys, message: textMessage, signatureNotations: [{
-    name: 'test@example.org',
-    value: new TextEncoder().encode('test'),
-    humanReadable: true,
-    critical: false
-  }] });
+  const textSignedWithNotations: string = await sign({
+    signingKeys: privateKeys,
+    message: textMessage,
+    signatureNotations: [{
+      name: 'test@example.org',
+      value: new TextEncoder().encode('test'),
+      humanReadable: true,
+      critical: false
+    }] });
   expect(textSignedWithNotations).to.include('-----BEGIN PGP MESSAGE-----');
 
   // Verify signed text message (armored)
@@ -166,11 +198,11 @@ import {
   const packets = new PacketList();
   expect(packets.push()).to.equal(0);
   expect(packets.push(new LiteralDataPacket())).to.equal(1);
-  packets.map(packet => packet.write);
+  packets.map(packet => packet.write());
   // @ts-expect-error for unsafe downcasting
   packets.map((packet: LiteralDataPacket) => packet.getText());
   // @ts-expect-error for non-packet element
-  try { new PacketList().push(1); } catch (e) {}
+  try { new PacketList().push(1); } catch {}
 
   // Packetlist of specific type
   const literalPackets = new PacketList<LiteralDataPacket>();
@@ -186,6 +218,13 @@ import {
   new PacketList<PublicKeyPacket>().push(new PublicSubkeyPacket());
   // @ts-expect-error for incompatible packet type
   new PacketList<SecretKeyPacket>().push(new SecretSubkeyPacket());
+
+  // clearPrivateParams is available on secret key packets
+  const { keyPacket: secretKeyPacket, subkeys: [{ keyPacket: secretSubkeyPacket }] } = await readPrivateKey({ armoredKey: privateKeyArmored });
+  expect(secretKeyPacket).to.be.instanceOf(SecretKeyPacket);
+  expect(secretSubkeyPacket).to.be.instanceOf(SecretSubkeyPacket);
+  (secretKeyPacket as SecretKeyPacket).clearPrivateParams();
+  (secretSubkeyPacket as SecretSubkeyPacket).clearPrivateParams();
 
   expect(LiteralDataPacket.tag).to.equal(enums.packet.literalData);
 
@@ -204,34 +243,39 @@ import {
   await createMessage({ binary: new WebReadableStream<string>() });
   // @ts-expect-error for passing binary stream as text data
   await createMessage({ text: new WebReadableStream<Uint8Array>() });
-  
+
   // Streaming - encrypt text message (armored output)
   try {
-    const nodeTextStream = createReadStream('non-existent-file', { encoding: 'utf8' });
+    const nodeTextStream = NodeNativeReadableStream.toWeb(createReadStream('non-existent-file', { encoding: 'utf8' }));
     const messageFromNodeTextStream = await createMessage({ text: nodeTextStream });
-    (await encrypt({ message: messageFromNodeTextStream, passwords: 'password', format: 'armored' })) as NodeStream<string>;
-  } catch (err) {}
+    // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion
+    (await encrypt({ message: messageFromNodeTextStream, passwords: 'password', format: 'armored' })) as NodeWebStream<string>;
+  } catch {}
   const webTextStream = new WebReadableStream<string>();
   const messageFromWebTextStream = await createMessage({ text: webTextStream });
-  (await encrypt({ message: messageFromWebTextStream, passwords: 'password', format: 'armored' })) as WebStream<string>;
   messageFromWebTextStream.getText() as WebStream<string>;
   messageFromWebTextStream.getLiteralData() as WebStream<Uint8Array>;
+  // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion
+  (await encrypt({ message: messageFromWebTextStream, passwords: 'password', format: 'armored' })) as WebStream<string>;
 
   // Streaming - encrypt binary message (binary output)
   try {
-    const nodeBinaryStream = createReadStream('non-existent-file');
+    const nodeBinaryStream = NodeNativeReadableStream.toWeb(createReadStream('non-existent-file'));
     const messageFromNodeBinaryStream = await createMessage({ binary: nodeBinaryStream });
-    (await encrypt({ message: messageFromNodeBinaryStream, passwords: 'password', format: 'binary' })) as NodeStream<Uint8Array>;
-  } catch (err) {}
+    // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion
+    (await encrypt({ message: messageFromNodeBinaryStream, passwords: 'password', format: 'binary' })) as NodeWebStream<Uint8Array>;
+  } catch {}
   const webBinaryStream = new WebReadableStream<Uint8Array>();
   const messageFromWebBinaryStream = await createMessage({ binary: webBinaryStream });
-  (await encrypt({ message: messageFromWebBinaryStream, passwords: 'password', format: 'binary' })) as WebStream<Uint8Array>;
   messageFromWebBinaryStream.getText() as WebStream<string>;
   messageFromWebBinaryStream.getLiteralData() as WebStream<Uint8Array>;
+  // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-assertion
+  (await encrypt({ message: messageFromWebBinaryStream, passwords: 'password', format: 'binary' })) as WebStream<Uint8Array>;
 
   console.log('TypeScript definitions are correct');
 })().catch(e => {
   console.error('TypeScript definitions tests failed by throwing the following error');
   console.error(e);
+  // eslint-disable-next-line no-process-exit
   process.exit(1);
 });

@@ -1,13 +1,13 @@
 /**
  * @module key/User
- * @private
+ * @access private
  */
 
-import enums from '../enums';
-import util from '../util';
-import { PacketList } from '../packet';
-import { mergeSignatures, isDataRevoked, createSignaturePacket } from './helper';
-import defaultConfig from '../config';
+import enums, { assertEnum } from '../enums.ts';
+import { wrapError } from '../util.ts';
+import { PacketList } from '../packet/index.js';
+import { mergeSignatures, isDataRevoked, createSignaturePacket } from './helper.js';
+import defaultConfig from '../config.ts';
 
 /**
  * Class that represents an user ID or attribute packet and the relevant signatures.
@@ -72,8 +72,8 @@ class User {
       if (privateKey.hasSameFingerprintAs(primaryKey)) {
         throw new Error("The user's own key can only be used for self-certifications");
       }
-      const signingKey = await privateKey.getSigningKey(undefined, date, undefined, config);
-      return createSignaturePacket(dataToSign, privateKey, signingKey.keyPacket, {
+      const signingKey = await privateKey.getCertificationSigningKey(undefined, date, undefined, config);
+      return createSignaturePacket(dataToSign, [privateKey], signingKey.keyPacket, {
         // Most OpenPGP implementations use generic certification (0x10)
         signatureType: enums.signature.certGeneric,
         keyFlags: [enums.keyFlags.certifyKeys | enums.keyFlags.signData]
@@ -128,14 +128,14 @@ class User {
       return null;
     }
     await Promise.all(issuerKeys.map(async key => {
-      const signingKey = await key.getSigningKey(issuerKeyID, certificate.created, undefined, config);
+      const signingKey = await key.getCertificationVerificationKey(issuerKeyID, certificate.created, undefined, config);
       if (certificate.revoked || await that.isRevoked(certificate, signingKey.keyPacket, date, config)) {
         throw new Error('User certificate is revoked');
       }
       try {
         await certificate.verify(signingKey.keyPacket, enums.signature.certGeneric, dataToVerify, date, undefined, config);
       } catch (e) {
-        throw util.wrapError('User certificate is invalid', e);
+        throw wrapError('User certificate is invalid', e);
       }
     }));
     return true;
@@ -193,7 +193,7 @@ class User {
         try {
           await selfCertification.verify(primaryKey, enums.signature.certGeneric, dataToVerify, date, undefined, config);
         } catch (e) {
-          throw util.wrapError('Self-certification is invalid', e);
+          throw wrapError('Self-certification is invalid', e);
         }
         return true;
       } catch (e) {
@@ -223,7 +223,7 @@ class User {
       try {
         await srcSelfSig.verify(primaryKey, enums.signature.certGeneric, dataToVerify, date, false, config);
         return true;
-      } catch (e) {
+      } catch {
         return false;
       }
     });
@@ -261,9 +261,9 @@ class User {
       key: primaryKey
     };
     const user = new User(dataToSign.userID || dataToSign.userAttribute, this.mainKey);
-    user.revocationSignatures.push(await createSignaturePacket(dataToSign, null, primaryKey, {
+    user.revocationSignatures.push(await createSignaturePacket(dataToSign, [], primaryKey, {
       signatureType: enums.signature.certRevocation,
-      reasonForRevocationFlag: enums.write(enums.reasonForRevocation, reasonForRevocationFlag),
+      reasonForRevocationFlag: assertEnum(enums.reasonForRevocation, reasonForRevocationFlag),
       reasonForRevocationString
     }, date, undefined, undefined, false, config));
     await user.update(this);

@@ -38,7 +38,7 @@
     <div class="container-overview">
     
         
-            <div class="description"><p>This object contains global configuration values.</p></div>
+            <div class="description"><p>Global configuration values</p></div>
         
 
         
@@ -89,19 +89,12 @@
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="https://github.com/openpgpjs/openpgpjs/blob/v5.11.1/src/config/index.js">config/index.js</a>, <a href="https://github.com/openpgpjs/openpgpjs/blob/v5.11.1/src/config/index.js#L1">line 1</a>
+        <a href="https://github.com/openpgpjs/openpgpjs/blob/v6.3.1/src/config.ts">config.ts</a>, <a href="https://github.com/openpgpjs/openpgpjs/blob/v6.3.1/src/config.ts#L18">line 18</a>
     </li></ul></dd>
     
 
     
 
-    
-    <dt class="tag-see">See:</dt>
-    <dd class="tag-see">
-        <ul>
-            <li>module:config/config</li>
-        </ul>
-    </dd>
     
 
     
@@ -247,7 +240,7 @@ as a global config setting, but can be used for specific function calls (e.g. de
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="https://github.com/openpgpjs/openpgpjs/blob/v5.11.1/src/config/config.js">config/config.js</a>, <a href="https://github.com/openpgpjs/openpgpjs/blob/v5.11.1/src/config/config.js#L187">line 187</a>
+        <a href="https://github.com/openpgpjs/openpgpjs/blob/v6.3.1/src/config.ts">config.ts</a>, <a href="https://github.com/openpgpjs/openpgpjs/blob/v6.3.1/src/config.ts#L245">line 245</a>
     </li></ul></dd>
     
 
@@ -365,7 +358,7 @@ Must be an integer value from 0 to 56.</p>
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="https://github.com/openpgpjs/openpgpjs/blob/v5.11.1/src/config/config.js">config/config.js</a>, <a href="https://github.com/openpgpjs/openpgpjs/blob/v5.11.1/src/config/config.js#L69">line 69</a>
+        <a href="https://github.com/openpgpjs/openpgpjs/blob/v6.3.1/src/config.ts">config.ts</a>, <a href="https://github.com/openpgpjs/openpgpjs/blob/v6.3.1/src/config.ts#L75">line 75</a>
     </li></ul></dd>
     
 
@@ -390,8 +383,14 @@ Must be an integer value from 0 to 56.</p>
 
 <div class="description">
     <p>Use Authenticated Encryption with Additional Data (AEAD) protection for symmetric encryption.
-Note: not all OpenPGP implementations are compatible with this option.
-<strong>FUTURE OPENPGP.JS VERSIONS MAY BREAK COMPATIBILITY WHEN USING THIS OPTION</strong></p>
+This option is applicable to:</p>
+<ul>
+<li>key generation (encryption key preferences),</li>
+<li>password-based message encryption, and</li>
+<li>private key encryption.
+In the case of message encryption using public keys, the encryption key preferences are respected instead.
+Note: not all OpenPGP implementations are compatible with this option.</li>
+</ul>
 </div>
 
 
@@ -483,7 +482,7 @@ Note: not all OpenPGP implementations are compatible with this option.
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="https://github.com/openpgpjs/openpgpjs/blob/v5.11.1/src/config/config.js">config/config.js</a>, <a href="https://github.com/openpgpjs/openpgpjs/blob/v5.11.1/src/config/config.js#L54">line 54</a>
+        <a href="https://github.com/openpgpjs/openpgpjs/blob/v6.3.1/src/config.ts">config.ts</a>, <a href="https://github.com/openpgpjs/openpgpjs/blob/v6.3.1/src/config.ts#L52">line 52</a>
     </li></ul></dd>
     
 
@@ -493,7 +492,7 @@ Note: not all OpenPGP implementations are compatible with this option.
     <dt class="tag-see">See:</dt>
     <dd class="tag-see">
         <ul>
-            <li><a href="https://tools.ietf.org/html/draft-ietf-openpgp-rfc4880bis-07">RFC4880bis-07</a></li>
+            <li><a href="https://tools.ietf.org/html/draft-ietf-openpgp-crypto-refresh-10.html">draft-crypto-refresh-10</a></li>
         </ul>
     </dd>
     
@@ -608,7 +607,7 @@ where key flags were ignored when selecting a key for encryption.</p>
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="https://github.com/openpgpjs/openpgpjs/blob/v5.11.1/src/config/config.js">config/config.js</a>, <a href="https://github.com/openpgpjs/openpgpjs/blob/v5.11.1/src/config/config.js#L135">line 135</a>
+        <a href="https://github.com/openpgpjs/openpgpjs/blob/v6.3.1/src/config.ts">config.ts</a>, <a href="https://github.com/openpgpjs/openpgpjs/blob/v6.3.1/src/config.ts#L186">line 186</a>
     </li></ul></dd>
     
 
@@ -727,7 +726,7 @@ and have self-signature's creation date that does not match the primary key crea
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="https://github.com/openpgpjs/openpgpjs/blob/v5.11.1/src/config/config.js">config/config.js</a>, <a href="https://github.com/openpgpjs/openpgpjs/blob/v5.11.1/src/config/config.js#L144">line 144</a>
+        <a href="https://github.com/openpgpjs/openpgpjs/blob/v6.3.1/src/config.ts">config.ts</a>, <a href="https://github.com/openpgpjs/openpgpjs/blob/v6.3.1/src/config.ts#L195">line 195</a>
     </li></ul></dd>
     
 
@@ -848,7 +847,7 @@ This is an <strong>insecure</strong> setting:</p>
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="https://github.com/openpgpjs/openpgpjs/blob/v5.11.1/src/config/config.js">config/config.js</a>, <a href="https://github.com/openpgpjs/openpgpjs/blob/v5.11.1/src/config/config.js#L93">line 93</a>
+        <a href="https://github.com/openpgpjs/openpgpjs/blob/v6.3.1/src/config.ts">config.ts</a>, <a href="https://github.com/openpgpjs/openpgpjs/blob/v6.3.1/src/config.ts#L149">line 149</a>
     </li></ul></dd>
     
 
@@ -875,7 +874,13 @@ This is an <strong>insecure</strong> setting:</p>
     <p>Allow streaming unauthenticated data before its integrity has been checked. This would allow the application to
 process large streams while limiting memory usage by releasing the decrypted chunks as soon as possible
 and deferring checking their integrity until the decrypted stream has been read in full.</p>
-<p>This setting is <strong>insecure</strong> if the partially decrypted message is processed further or displayed to the user.</p>
+<p>This setting is <strong>insecure</strong> if the encrypted data has been corrupted by a malicious entity:</p>
+<ul>
+<li>if the partially decrypted message is processed further or displayed to the user, it opens up the possibility of attacks such as EFAIL
+(see https://efail.de/).</li>
+<li>an attacker with access to traces or timing info of internal processing errors could learn some info about the data.</li>
+</ul>
+<p>NB: this setting does not apply to AEAD-encrypted data, where the AEAD data chunk is never released until integrity is confirmed.</p>
 </div>
 
 
@@ -967,119 +972,7 @@ and deferring checking their integrity until the decrypted stream has been read 
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="https://github.com/openpgpjs/openpgpjs/blob/v5.11.1/src/config/config.js">config/config.js</a>, <a href="https://github.com/openpgpjs/openpgpjs/blob/v5.11.1/src/config/config.js#L103">line 103</a>
-    </li></ul></dd>
-    
-
-    
-
-    
-
-    
-</dl>
-
-
-
-
-
-
-        
-            
-<h4 class="name" id=".checksumRequired"><span class="type-signature">(static) </span>checksumRequired<span class="type-signature"></span></h4>
-
-
-
-
-
-
-
-
-
-
-    <h5 class="subsection-title">Properties:</h5>
-
-    
-
-<table class="props">
-    <thead>
-    <tr>
-        
-        <th>Name</th>
-        
-
-        <th>Type</th>
-
-        
-
-        
-
-        <th class="last">Description</th>
-    </tr>
-    </thead>
-
-    <tbody>
-    
-
-        <tr>
-            
-                <td class="name"><code>checksumRequired</code></td>
-            
-
-            <td class="type">
-            
-                
-<span class="param-type">Boolean</span>
-
-
-            
-            </td>
-
-            
-
-            
-
-            <td class="description last"><p>Do not throw error when armor is missing a checksum</p></td>
-        </tr>
-
-    
-    </tbody>
-</table>
-
-
-
-
-<dl class="details">
-
-    
-
-    
-
-    
-
-    
-
-    
-
-    
-
-    
-
-    
-
-    
-
-    
-
-    
-
-    
-
-    
-
-    
-    <dt class="tag-source">Source:</dt>
-    <dd class="tag-source"><ul class="dummy"><li>
-        <a href="https://github.com/openpgpjs/openpgpjs/blob/v5.11.1/src/config/config.js">config/config.js</a>, <a href="https://github.com/openpgpjs/openpgpjs/blob/v5.11.1/src/config/config.js#L108">line 108</a>
+        <a href="https://github.com/openpgpjs/openpgpjs/blob/v6.3.1/src/config.ts">config.ts</a>, <a href="https://github.com/openpgpjs/openpgpjs/blob/v6.3.1/src/config.ts#L164">line 164</a>
     </li></ul></dd>
     
 
@@ -1191,7 +1084,7 @@ and deferring checking their integrity until the decrypted stream has been read 
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="https://github.com/openpgpjs/openpgpjs/blob/v5.11.1/src/config/config.js">config/config.js</a>, <a href="https://github.com/openpgpjs/openpgpjs/blob/v5.11.1/src/config/config.js#L207">line 207</a>
+        <a href="https://github.com/openpgpjs/openpgpjs/blob/v6.3.1/src/config.ts">config.ts</a>, <a href="https://github.com/openpgpjs/openpgpjs/blob/v6.3.1/src/config.ts#L265">line 265</a>
     </li></ul></dd>
     
 
@@ -1313,7 +1206,7 @@ See also <code>constantTimePKCS1DecryptionSupportedSymmetricAlgorithms</code>.</
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="https://github.com/openpgpjs/openpgpjs/blob/v5.11.1/src/config/config.js">config/config.js</a>, <a href="https://github.com/openpgpjs/openpgpjs/blob/v5.11.1/src/config/config.js#L155">line 155</a>
+        <a href="https://github.com/openpgpjs/openpgpjs/blob/v6.3.1/src/config.ts">config.ts</a>, <a href="https://github.com/openpgpjs/openpgpjs/blob/v6.3.1/src/config.ts#L213">line 213</a>
     </li></ul></dd>
     
 
@@ -1431,7 +1324,7 @@ However, the more algorithms are added, the slower the decryption procedure beco
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="https://github.com/openpgpjs/openpgpjs/blob/v5.11.1/src/config/config.js">config/config.js</a>, <a href="https://github.com/openpgpjs/openpgpjs/blob/v5.11.1/src/config/config.js#L163">line 163</a>
+        <a href="https://github.com/openpgpjs/openpgpjs/blob/v6.3.1/src/config.ts">config.ts</a>, <a href="https://github.com/openpgpjs/openpgpjs/blob/v6.3.1/src/config.ts#L221">line 221</a>
     </li></ul></dd>
     
 
@@ -1449,10 +1342,18 @@ However, the more algorithms are added, the slower the decryption procedure beco
 
         
             
-<h4 class="name" id=".deflateLevel"><span class="type-signature">(static) </span>deflateLevel<span class="type-signature"></span></h4>
+<h4 class="name" id=".enableParsingV5Entities"><span class="type-signature">(static) </span>enableParsingV5Entities<span class="type-signature"></span></h4>
 
 
 
+
+<div class="description">
+    <p>Enable parsing v5 keys and v5 signatures (which is different from the AEAD-encrypted SEIPDv2 packet).
+These are non-standard entities, which in the crypto-refresh have been superseded
+by v6 keys and v6 signatures, respectively.
+However, generation of v5 entities was supported behind config flag in OpenPGP.js v5, and some other libraries,
+hence parsing them might be necessary in some cases.</p>
+</div>
 
 
 
@@ -1486,13 +1387,13 @@ However, the more algorithms are added, the slower the decryption procedure beco
 
         <tr>
             
-                <td class="name"><code>deflateLevel</code></td>
+                <td class="name"><code>enableParsingV5Entities</code></td>
             
 
             <td class="type">
             
                 
-<span class="param-type">Integer</span>
+<span class="param-type">Boolean</span>
 
 
             
@@ -1502,7 +1403,7 @@ However, the more algorithms are added, the slower the decryption procedure beco
 
             
 
-            <td class="description last"><p>Default zip/zlib compression level, between 1 and 9</p></td>
+            <td class="description last"></td>
         </tr>
 
     
@@ -1543,7 +1444,120 @@ However, the more algorithms are added, the slower the decryption procedure beco
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="https://github.com/openpgpjs/openpgpjs/blob/v5.11.1/src/config/config.js">config/config.js</a>, <a href="https://github.com/openpgpjs/openpgpjs/blob/v5.11.1/src/config/config.js#L44">line 44</a>
+        <a href="https://github.com/openpgpjs/openpgpjs/blob/v6.3.1/src/config.ts">config.ts</a>, <a href="https://github.com/openpgpjs/openpgpjs/blob/v6.3.1/src/config.ts#L93">line 93</a>
+    </li></ul></dd>
+    
+
+    
+
+    
+
+    
+</dl>
+
+
+
+
+
+
+        
+            
+<h4 class="name" id=".enforceGrammar"><span class="type-signature">(static) </span>enforceGrammar<span class="type-signature"></span></h4>
+
+
+
+
+
+
+
+
+
+
+    <h5 class="subsection-title">Properties:</h5>
+
+    
+
+<table class="props">
+    <thead>
+    <tr>
+        
+        <th>Name</th>
+        
+
+        <th>Type</th>
+
+        
+
+        
+
+        <th class="last">Description</th>
+    </tr>
+    </thead>
+
+    <tbody>
+    
+
+        <tr>
+            
+                <td class="name"><code>enforceGrammar</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">Boolean</span>
+
+
+            
+            </td>
+
+            
+
+            
+
+            <td class="description last"><p>whether parsed OpenPGP messages must comform to the OpenPGP grammar
+defined in https://www.rfc-editor.org/rfc/rfc9580.html#name-openpgp-messages .</p></td>
+        </tr>
+
+    
+    </tbody>
+</table>
+
+
+
+
+<dl class="details">
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+    <dt class="tag-source">Source:</dt>
+    <dd class="tag-source"><ul class="dummy"><li>
+        <a href="https://github.com/openpgpjs/openpgpjs/blob/v6.3.1/src/config.ts">config.ts</a>, <a href="https://github.com/openpgpjs/openpgpjs/blob/v6.3.1/src/config.ts#L237">line 237</a>
     </li></ul></dd>
     
 
@@ -1655,7 +1669,7 @@ However, the more algorithms are added, the slower the decryption procedure beco
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="https://github.com/openpgpjs/openpgpjs/blob/v5.11.1/src/config/config.js">config/config.js</a>, <a href="https://github.com/openpgpjs/openpgpjs/blob/v5.11.1/src/config/config.js#L179">line 179</a>
+        <a href="https://github.com/openpgpjs/openpgpjs/blob/v6.3.1/src/config.ts">config.ts</a>, <a href="https://github.com/openpgpjs/openpgpjs/blob/v6.3.1/src/config.ts#L231">line 231</a>
     </li></ul></dd>
     
 
@@ -1767,7 +1781,7 @@ However, the more algorithms are added, the slower the decryption procedure beco
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="https://github.com/openpgpjs/openpgpjs/blob/v5.11.1/src/config/config.js">config/config.js</a>, <a href="https://github.com/openpgpjs/openpgpjs/blob/v5.11.1/src/config/config.js#L174">line 174</a>
+        <a href="https://github.com/openpgpjs/openpgpjs/blob/v6.3.1/src/config.ts">config.ts</a>, <a href="https://github.com/openpgpjs/openpgpjs/blob/v6.3.1/src/config.ts#L226">line 226</a>
     </li></ul></dd>
     
 
@@ -1884,7 +1898,124 @@ validation error when the notation is marked as critical.</p>
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="https://github.com/openpgpjs/openpgpjs/blob/v5.11.1/src/config/config.js">config/config.js</a>, <a href="https://github.com/openpgpjs/openpgpjs/blob/v5.11.1/src/config/config.js#L221">line 221</a>
+        <a href="https://github.com/openpgpjs/openpgpjs/blob/v6.3.1/src/config.ts">config.ts</a>, <a href="https://github.com/openpgpjs/openpgpjs/blob/v6.3.1/src/config.ts#L285">line 285</a>
+    </li></ul></dd>
+    
+
+    
+
+    
+
+    
+</dl>
+
+
+
+
+
+
+        
+            
+<h4 class="name" id=".maxDecompressedMessageSize"><span class="type-signature">(static) </span>maxDecompressedMessageSize<span class="type-signature"></span></h4>
+
+
+
+
+<div class="description">
+    <p>Maximum size of decompressed messages
+When decompressing a larger message, OpenPGP.js will throw an error.</p>
+</div>
+
+
+
+
+
+
+
+    <h5 class="subsection-title">Properties:</h5>
+
+    
+
+<table class="props">
+    <thead>
+    <tr>
+        
+        <th>Name</th>
+        
+
+        <th>Type</th>
+
+        
+
+        
+
+        <th class="last">Description</th>
+    </tr>
+    </thead>
+
+    <tbody>
+    
+
+        <tr>
+            
+                <td class="name"><code>maxDecompressedMessageSize</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">Integer</span>
+
+
+            
+            </td>
+
+            
+
+            
+
+            <td class="description last"></td>
+        </tr>
+
+    
+    </tbody>
+</table>
+
+
+
+
+<dl class="details">
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+    <dt class="tag-source">Source:</dt>
+    <dd class="tag-source"><ul class="dummy"><li>
+        <a href="https://github.com/openpgpjs/openpgpjs/blob/v6.3.1/src/config.ts">config.ts</a>, <a href="https://github.com/openpgpjs/openpgpjs/blob/v6.3.1/src/config.ts#L278">line 278</a>
     </li></ul></dd>
     
 
@@ -2000,119 +2131,7 @@ validation error when the notation is marked as critical.</p>
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="https://github.com/openpgpjs/openpgpjs/blob/v5.11.1/src/config/config.js">config/config.js</a>, <a href="https://github.com/openpgpjs/openpgpjs/blob/v5.11.1/src/config/config.js#L214">line 214</a>
-    </li></ul></dd>
-    
-
-    
-
-    
-
-    
-</dl>
-
-
-
-
-
-
-        
-            
-<h4 class="name" id=".minBytesForWebCrypto"><span class="type-signature">(static) </span>minBytesForWebCrypto<span class="type-signature"></span></h4>
-
-
-
-
-
-
-
-
-
-
-    <h5 class="subsection-title">Properties:</h5>
-
-    
-
-<table class="props">
-    <thead>
-    <tr>
-        
-        <th>Name</th>
-        
-
-        <th>Type</th>
-
-        
-
-        
-
-        <th class="last">Description</th>
-    </tr>
-    </thead>
-
-    <tbody>
-    
-
-        <tr>
-            
-                <td class="name"><code>minBytesForWebCrypto</code></td>
-            
-
-            <td class="type">
-            
-                
-<span class="param-type">Integer</span>
-
-
-            
-            </td>
-
-            
-
-            
-
-            <td class="description last"><p>The minimum amount of bytes for which to use native WebCrypto APIs when available</p></td>
-        </tr>
-
-    
-    </tbody>
-</table>
-
-
-
-
-<dl class="details">
-
-    
-
-    
-
-    
-
-    
-
-    
-
-    
-
-    
-
-    
-
-    
-
-    
-
-    
-
-    
-
-    
-
-    
-    <dt class="tag-source">Source:</dt>
-    <dd class="tag-source"><ul class="dummy"><li>
-        <a href="https://github.com/openpgpjs/openpgpjs/blob/v5.11.1/src/config/config.js">config/config.js</a>, <a href="https://github.com/openpgpjs/openpgpjs/blob/v5.11.1/src/config/config.js#L169">line 169</a>
+        <a href="https://github.com/openpgpjs/openpgpjs/blob/v6.3.1/src/config.ts">config.ts</a>, <a href="https://github.com/openpgpjs/openpgpjs/blob/v6.3.1/src/config.ts#L271">line 271</a>
     </li></ul></dd>
     
 
@@ -2229,7 +2248,7 @@ The default is 2047 since due to a bug, previous versions of OpenPGP.js could ge
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="https://github.com/openpgpjs/openpgpjs/blob/v5.11.1/src/config/config.js">config/config.js</a>, <a href="https://github.com/openpgpjs/openpgpjs/blob/v5.11.1/src/config/config.js#L115">line 115</a>
+        <a href="https://github.com/openpgpjs/openpgpjs/blob/v6.3.1/src/config.ts">config.ts</a>, <a href="https://github.com/openpgpjs/openpgpjs/blob/v6.3.1/src/config.ts#L171">line 171</a>
     </li></ul></dd>
     
 
@@ -2346,7 +2365,7 @@ The default is 2047 since due to a bug, previous versions of OpenPGP.js could ge
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="https://github.com/openpgpjs/openpgpjs/blob/v5.11.1/src/config/config.js">config/config.js</a>, <a href="https://github.com/openpgpjs/openpgpjs/blob/v5.11.1/src/config/config.js#L122">line 122</a>
+        <a href="https://github.com/openpgpjs/openpgpjs/blob/v6.3.1/src/config.ts">config.ts</a>, <a href="https://github.com/openpgpjs/openpgpjs/blob/v6.3.1/src/config.ts#L178">line 178</a>
     </li></ul></dd>
     
 
@@ -2463,7 +2482,7 @@ Only has an effect when aeadProtect is set to true.</p>
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="https://github.com/openpgpjs/openpgpjs/blob/v5.11.1/src/config/config.js">config/config.js</a>, <a href="https://github.com/openpgpjs/openpgpjs/blob/v5.11.1/src/config/config.js#L61">line 61</a>
+        <a href="https://github.com/openpgpjs/openpgpjs/blob/v6.3.1/src/config.ts">config.ts</a>, <a href="https://github.com/openpgpjs/openpgpjs/blob/v6.3.1/src/config.ts#L67">line 67</a>
     </li></ul></dd>
     
 
@@ -2575,7 +2594,7 @@ Only has an effect when aeadProtect is set to true.</p>
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="https://github.com/openpgpjs/openpgpjs/blob/v5.11.1/src/config/config.js">config/config.js</a>, <a href="https://github.com/openpgpjs/openpgpjs/blob/v5.11.1/src/config/config.js#L39">line 39</a>
+        <a href="https://github.com/openpgpjs/openpgpjs/blob/v6.3.1/src/config.ts">config.ts</a>, <a href="https://github.com/openpgpjs/openpgpjs/blob/v6.3.1/src/config.ts#L39">line 39</a>
     </li></ul></dd>
     
 
@@ -2687,7 +2706,7 @@ Only has an effect when aeadProtect is set to true.</p>
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="https://github.com/openpgpjs/openpgpjs/blob/v5.11.1/src/config/config.js">config/config.js</a>, <a href="https://github.com/openpgpjs/openpgpjs/blob/v5.11.1/src/config/config.js#L29">line 29</a>
+        <a href="https://github.com/openpgpjs/openpgpjs/blob/v6.3.1/src/config.ts">config.ts</a>, <a href="https://github.com/openpgpjs/openpgpjs/blob/v6.3.1/src/config.ts#L29">line 29</a>
     </li></ul></dd>
     
 
@@ -2799,7 +2818,7 @@ Only has an effect when aeadProtect is set to true.</p>
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="https://github.com/openpgpjs/openpgpjs/blob/v5.11.1/src/config/config.js">config/config.js</a>, <a href="https://github.com/openpgpjs/openpgpjs/blob/v5.11.1/src/config/config.js#L34">line 34</a>
+        <a href="https://github.com/openpgpjs/openpgpjs/blob/v6.3.1/src/config.ts">config.ts</a>, <a href="https://github.com/openpgpjs/openpgpjs/blob/v6.3.1/src/config.ts#L34">line 34</a>
     </li></ul></dd>
     
 
@@ -2915,7 +2934,7 @@ Only has an effect when aeadProtect is set to true.</p>
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="https://github.com/openpgpjs/openpgpjs/blob/v5.11.1/src/config/config.js">config/config.js</a>, <a href="https://github.com/openpgpjs/openpgpjs/blob/v5.11.1/src/config/config.js#L253">line 253</a>
+        <a href="https://github.com/openpgpjs/openpgpjs/blob/v6.3.1/src/config.ts">config.ts</a>, <a href="https://github.com/openpgpjs/openpgpjs/blob/v6.3.1/src/config.ts#L324">line 324</a>
     </li></ul></dd>
     
 
@@ -3031,7 +3050,7 @@ Only has an effect when aeadProtect is set to true.</p>
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="https://github.com/openpgpjs/openpgpjs/blob/v5.11.1/src/config/config.js">config/config.js</a>, <a href="https://github.com/openpgpjs/openpgpjs/blob/v5.11.1/src/config/config.js#L235">line 235</a>
+        <a href="https://github.com/openpgpjs/openpgpjs/blob/v6.3.1/src/config.ts">config.ts</a>, <a href="https://github.com/openpgpjs/openpgpjs/blob/v6.3.1/src/config.ts#L306">line 306</a>
     </li></ul></dd>
     
 
@@ -3147,7 +3166,7 @@ Only has an effect when aeadProtect is set to true.</p>
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="https://github.com/openpgpjs/openpgpjs/blob/v5.11.1/src/config/config.js">config/config.js</a>, <a href="https://github.com/openpgpjs/openpgpjs/blob/v5.11.1/src/config/config.js#L241">line 241</a>
+        <a href="https://github.com/openpgpjs/openpgpjs/blob/v6.3.1/src/config.ts">config.ts</a>, <a href="https://github.com/openpgpjs/openpgpjs/blob/v6.3.1/src/config.ts#L312">line 312</a>
     </li></ul></dd>
     
 
@@ -3263,7 +3282,7 @@ Only has an effect when aeadProtect is set to true.</p>
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="https://github.com/openpgpjs/openpgpjs/blob/v5.11.1/src/config/config.js">config/config.js</a>, <a href="https://github.com/openpgpjs/openpgpjs/blob/v5.11.1/src/config/config.js#L247">line 247</a>
+        <a href="https://github.com/openpgpjs/openpgpjs/blob/v6.3.1/src/config.ts">config.ts</a>, <a href="https://github.com/openpgpjs/openpgpjs/blob/v6.3.1/src/config.ts#L318">line 318</a>
     </li></ul></dd>
     
 
@@ -3281,10 +3300,19 @@ Only has an effect when aeadProtect is set to true.</p>
 
         
             
-<h4 class="name" id=".revocationsExpire"><span class="type-signature">(static) </span>revocationsExpire<span class="type-signature"></span></h4>
+<h4 class="name" id=".s2kArgon2Params"><span class="type-signature">(static) </span>s2kArgon2Params<span class="type-signature"></span></h4>
 
 
 
+
+<div class="description">
+    <p><a href="https://tools.ietf.org/html/draft-ietf-openpgp-crypto-refresh-07.html#section-3.7.1.4">draft-crypto-refresh 3.7.1.4</a>:
+Argon2 parameters for S2K (String to Key).
+Only relevant if <code>config.s2kType</code> is set to <code>enums.s2k.argon2</code>.
+Default settings correspond to the second recommendation from RFC9106 (&quot;uniformly safe option&quot;),
+to ensure compatibility with memory-constrained environments.
+For more details on the choice of parameters, see https://tools.ietf.org/html/rfc9106#section-4.</p>
+</div>
 
 
 
@@ -3318,13 +3346,13 @@ Only has an effect when aeadProtect is set to true.</p>
 
         <tr>
             
-                <td class="name"><code>revocationsExpire</code></td>
+                <td class="name"><code>params</code></td>
             
 
             <td class="type">
             
                 
-<span class="param-type">Boolean</span>
+<span class="param-type">Object</span>
 
 
             
@@ -3334,7 +3362,101 @@ Only has an effect when aeadProtect is set to true.</p>
 
             
 
-            <td class="description last"><p>If true, expired revocation signatures are ignored</p></td>
+            <td class="description last">
+                <h6>Properties</h6>
+
+<table class="props">
+    <thead>
+    <tr>
+        
+        <th>Name</th>
+        
+
+        <th>Type</th>
+
+        
+
+        
+
+        <th class="last">Description</th>
+    </tr>
+    </thead>
+
+    <tbody>
+    
+
+        <tr>
+            
+                <td class="name"><code>passes</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">Integer</span>
+
+
+            
+            </td>
+
+            
+
+            
+
+            <td class="description last"><p>number of iterations t</p></td>
+        </tr>
+
+    
+
+        <tr>
+            
+                <td class="name"><code>parallelism</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">Integer</span>
+
+
+            
+            </td>
+
+            
+
+            
+
+            <td class="description last"><p>degree of parallelism p</p></td>
+        </tr>
+
+    
+
+        <tr>
+            
+                <td class="name"><code>memoryExponent</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">Integer</span>
+
+
+            
+            </td>
+
+            
+
+            
+
+            <td class="description last"><p>one-octet exponent indicating the memory size, which will be: 2**memoryExponent kibibytes.</p></td>
+        </tr>
+
+    
+    </tbody>
+</table>
+
+            </td>
         </tr>
 
     
@@ -3375,7 +3497,7 @@ Only has an effect when aeadProtect is set to true.</p>
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="https://github.com/openpgpjs/openpgpjs/blob/v5.11.1/src/config/config.js">config/config.js</a>, <a href="https://github.com/openpgpjs/openpgpjs/blob/v5.11.1/src/config/config.js#L127">line 127</a>
+        <a href="https://github.com/openpgpjs/openpgpjs/blob/v6.3.1/src/config.ts">config.ts</a>, <a href="https://github.com/openpgpjs/openpgpjs/blob/v6.3.1/src/config.ts#L125">line 125</a>
     </li></ul></dd>
     
 
@@ -3400,7 +3522,9 @@ Only has an effect when aeadProtect is set to true.</p>
 
 <div class="description">
     <p><a href="https://tools.ietf.org/html/rfc4880#section-3.7.1.3">RFC4880 3.7.1.3</a>:
-Iteration Count Byte for S2K (String to Key)</p>
+Iteration Count Byte for Iterated and Salted S2K (String to Key).
+Only relevant if <code>config.s2kType</code> is set to <code>enums.s2k.iterated</code>.
+Note: this is the exponent value, not the final number of iterations (refer to specs for more details).</p>
 </div>
 
 
@@ -3492,7 +3616,129 @@ Iteration Count Byte for S2K (String to Key)</p>
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="https://github.com/openpgpjs/openpgpjs/blob/v5.11.1/src/config/config.js">config/config.js</a>, <a href="https://github.com/openpgpjs/openpgpjs/blob/v5.11.1/src/config/config.js#L84">line 84</a>
+        <a href="https://github.com/openpgpjs/openpgpjs/blob/v6.3.1/src/config.ts">config.ts</a>, <a href="https://github.com/openpgpjs/openpgpjs/blob/v6.3.1/src/config.ts#L111">line 111</a>
+    </li></ul></dd>
+    
+
+    
+
+    
+
+    
+</dl>
+
+
+
+
+
+
+        
+            
+<h4 class="name" id=".s2kType"><span class="type-signature">(static) </span>s2kType<span class="type-signature"></span></h4>
+
+
+
+
+<div class="description">
+    <p>S2K (String to Key) type, used for key derivation in the context of secret key encryption
+and password-encrypted data. Weaker s2k options are not allowed.
+Note: Argon2 is the strongest option but not all OpenPGP implementations are compatible with it
+(pending standardisation).</p>
+</div>
+
+
+
+
+
+
+
+    <h5 class="subsection-title">Properties:</h5>
+
+    
+
+<table class="props">
+    <thead>
+    <tr>
+        
+        <th>Name</th>
+        
+
+        <th>Type</th>
+
+        
+
+        
+
+        <th class="last">Description</th>
+    </tr>
+    </thead>
+
+    <tbody>
+    
+
+        <tr>
+            
+                <td class="name"><code>s2kType</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">enums.s2k.argon2</span>
+|
+
+<span class="param-type">enums.s2k.iterated</span>
+
+
+            
+            </td>
+
+            
+
+            
+
+            <td class="description last"><p><a href="module-enums.html#.s2k">module:enums.s2k</a></p></td>
+        </tr>
+
+    
+    </tbody>
+</table>
+
+
+
+
+<dl class="details">
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+
+    
+    <dt class="tag-source">Source:</dt>
+    <dd class="tag-source"><ul class="dummy"><li>
+        <a href="https://github.com/openpgpjs/openpgpjs/blob/v6.3.1/src/config.ts">config.ts</a>, <a href="https://github.com/openpgpjs/openpgpjs/blob/v6.3.1/src/config.ts#L102">line 102</a>
     </li></ul></dd>
     
 
@@ -3604,7 +3850,7 @@ Iteration Count Byte for S2K (String to Key)</p>
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="https://github.com/openpgpjs/openpgpjs/blob/v5.11.1/src/config/config.js">config/config.js</a>, <a href="https://github.com/openpgpjs/openpgpjs/blob/v5.11.1/src/config/config.js#L197">line 197</a>
+        <a href="https://github.com/openpgpjs/openpgpjs/blob/v6.3.1/src/config.ts">config.ts</a>, <a href="https://github.com/openpgpjs/openpgpjs/blob/v6.3.1/src/config.ts#L255">line 255</a>
     </li></ul></dd>
     
 
@@ -3716,7 +3962,7 @@ Iteration Count Byte for S2K (String to Key)</p>
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="https://github.com/openpgpjs/openpgpjs/blob/v5.11.1/src/config/config.js">config/config.js</a>, <a href="https://github.com/openpgpjs/openpgpjs/blob/v5.11.1/src/config/config.js#L192">line 192</a>
+        <a href="https://github.com/openpgpjs/openpgpjs/blob/v6.3.1/src/config.ts">config.ts</a>, <a href="https://github.com/openpgpjs/openpgpjs/blob/v6.3.1/src/config.ts#L250">line 250</a>
     </li></ul></dd>
     
 
@@ -3734,15 +3980,14 @@ Iteration Count Byte for S2K (String to Key)</p>
 
         
             
-<h4 class="name" id=".useIndutnyElliptic"><span class="type-signature">(static) </span>useIndutnyElliptic<span class="type-signature"></span></h4>
+<h4 class="name" id=".useEllipticFallback"><span class="type-signature">(static) </span>useEllipticFallback<span class="type-signature"></span></h4>
 
 
 
 
 <div class="description">
-    <p>Whether to use the indutny/elliptic library for curves (other than Curve25519) that are not supported by the available native crypto API.
-When false, certain standard curves will not be supported (depending on the platform).
-Note: the indutny/elliptic curve library is not designed to be constant time.</p>
+    <p>Whether to use the the noble-curves library for curves (other than Curve25519) that are not supported by the available native crypto API.
+When false, certain standard curves will not be supported (depending on the platform).</p>
 </div>
 
 
@@ -3777,7 +4022,7 @@ Note: the indutny/elliptic curve library is not designed to be constant time.</p
 
         <tr>
             
-                <td class="name"><code>useIndutnyElliptic</code></td>
+                <td class="name"><code>useEllipticFallback</code></td>
             
 
             <td class="type">
@@ -3834,7 +4079,7 @@ Note: the indutny/elliptic curve library is not designed to be constant time.</p
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="https://github.com/openpgpjs/openpgpjs/blob/v5.11.1/src/config/config.js">config/config.js</a>, <a href="https://github.com/openpgpjs/openpgpjs/blob/v5.11.1/src/config/config.js#L229">line 229</a>
+        <a href="https://github.com/openpgpjs/openpgpjs/blob/v6.3.1/src/config.ts">config.ts</a>, <a href="https://github.com/openpgpjs/openpgpjs/blob/v6.3.1/src/config.ts#L300">line 300</a>
     </li></ul></dd>
     
 
@@ -3852,13 +4097,13 @@ Note: the indutny/elliptic curve library is not designed to be constant time.</p
 
         
             
-<h4 class="name" id=".v5Keys"><span class="type-signature">(static) </span>v5Keys<span class="type-signature"></span></h4>
+<h4 class="name" id=".v6Keys"><span class="type-signature">(static) </span>v6Keys<span class="type-signature"></span></h4>
 
 
 
 
 <div class="description">
-    <p>Use V5 keys.
+    <p>Use v6 keys.
 Note: not all OpenPGP implementations are compatible with this option.
 <strong>FUTURE OPENPGP.JS VERSIONS MAY BREAK COMPATIBILITY WHEN USING THIS OPTION</strong></p>
 </div>
@@ -3895,7 +4140,7 @@ Note: not all OpenPGP implementations are compatible with this option.
 
         <tr>
             
-                <td class="name"><code>v5Keys</code></td>
+                <td class="name"><code>v6Keys</code></td>
             
 
             <td class="type">
@@ -3952,7 +4197,7 @@ Note: not all OpenPGP implementations are compatible with this option.
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="https://github.com/openpgpjs/openpgpjs/blob/v5.11.1/src/config/config.js">config/config.js</a>, <a href="https://github.com/openpgpjs/openpgpjs/blob/v5.11.1/src/config/config.js#L77">line 77</a>
+        <a href="https://github.com/openpgpjs/openpgpjs/blob/v6.3.1/src/config.ts">config.ts</a>, <a href="https://github.com/openpgpjs/openpgpjs/blob/v6.3.1/src/config.ts#L83">line 83</a>
     </li></ul></dd>
     
 
@@ -4064,7 +4309,7 @@ Note: not all OpenPGP implementations are compatible with this option.
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="https://github.com/openpgpjs/openpgpjs/blob/v5.11.1/src/config/config.js">config/config.js</a>, <a href="https://github.com/openpgpjs/openpgpjs/blob/v5.11.1/src/config/config.js#L202">line 202</a>
+        <a href="https://github.com/openpgpjs/openpgpjs/blob/v6.3.1/src/config.ts">config.ts</a>, <a href="https://github.com/openpgpjs/openpgpjs/blob/v6.3.1/src/config.ts#L260">line 260</a>
     </li></ul></dd>
     
 
@@ -4098,13 +4343,13 @@ Note: not all OpenPGP implementations are compatible with this option.
 </div>
 
 <nav>
-    <h2><a href="index.html">Home</a></h2><h3>Functions</h3><ul><li><a href="global.html#aes">aes</a></li><li><a href="global.html#armor">armor</a></li><li><a href="global.html#createCleartextMessage">createCleartextMessage</a></li><li><a href="global.html#createKey">createKey</a></li><li><a href="global.html#createMessage">createMessage</a></li><li><a href="global.html#decrypt">decrypt</a></li><li><a href="global.html#decryptKey">decryptKey</a></li><li><a href="global.html#decryptSessionKeys">decryptSessionKeys</a></li><li><a href="global.html#encrypt">encrypt</a></li><li><a href="global.html#encryptKey">encryptKey</a></li><li><a href="global.html#encryptSessionKey">encryptSessionKey</a></li><li><a href="global.html#formatObject">formatObject</a></li><li><a href="global.html#generateKey">generateKey</a></li><li><a href="global.html#generateSessionKey">generateSessionKey</a></li><li><a href="global.html#newPacketFromTag">newPacketFromTag</a></li><li><a href="global.html#readCleartextMessage">readCleartextMessage</a></li><li><a href="global.html#readKey">readKey</a></li><li><a href="global.html#readKeys">readKeys</a></li><li><a href="global.html#readMessage">readMessage</a></li><li><a href="global.html#readPrivateKey">readPrivateKey</a></li><li><a href="global.html#readPrivateKeys">readPrivateKeys</a></li><li><a href="global.html#readSignature">readSignature</a></li><li><a href="global.html#reformatKey">reformatKey</a></li><li><a href="global.html#revokeKey">revokeKey</a></li><li><a href="global.html#sign">sign</a></li><li><a href="global.html#unarmor">unarmor</a></li><li><a href="global.html#verify">verify</a></li><li><a href="global.html#wrapKeyObject">wrapKeyObject</a></li></ul><h3>Modules</h3><ul><li><a href="module-config.html">config</a></li><li><a href="module-enums.html">enums</a></li><li><a href="module-type_x25519x448_symkey.html">type/x25519x448_symkey</a></li></ul><h3>Classes</h3><ul><li><a href="AEADEncryptedDataPacket.html">AEADEncryptedDataPacket</a></li><li><a href="CleartextMessage.html">CleartextMessage</a></li><li><a href="CompressedDataPacket.html">CompressedDataPacket</a></li><li><a href="Key.html">Key</a></li><li><a href="LiteralDataPacket.html">LiteralDataPacket</a></li><li><a href="MarkerPacket.html">MarkerPacket</a></li><li><a href="Message.html">Message</a></li><li><a href="module-key_Subkey-Subkey.html">Subkey</a></li><li><a href="module-key_User-User.html">User</a></li><li><a href="module-type_kdf_params-KDFParams.html">KDFParams</a></li><li><a href="module-type_keyid-KeyID.html">KeyID</a></li><li><a href="module-type_s2k-S2K.html">S2K</a></li><li><a href="OnePassSignaturePacket.html">OnePassSignaturePacket</a></li><li><a href="PacketList.html">PacketList</a></li><li><a href="PrivateKey.html">PrivateKey</a></li><li><a href="PublicKey.html">PublicKey</a></li><li><a href="PublicKeyEncryptedSessionKeyPacket.html">PublicKeyEncryptedSessionKeyPacket</a></li><li><a href="PublicKeyPacket.html">PublicKeyPacket</a></li><li><a href="PublicSubkeyPacket.html">PublicSubkeyPacket</a></li><li><a href="SecretKeyPacket.html">SecretKeyPacket</a></li><li><a href="SecretSubkeyPacket.html">SecretSubkeyPacket</a></li><li><a href="Signature.html">Signature</a></li><li><a href="SignaturePacket.html">SignaturePacket</a></li><li><a href="SymEncryptedIntegrityProtectedDataPacket.html">SymEncryptedIntegrityProtectedDataPacket</a></li><li><a href="SymEncryptedSessionKeyPacket.html">SymEncryptedSessionKeyPacket</a></li><li><a href="SymmetricallyEncryptedDataPacket.html">SymmetricallyEncryptedDataPacket</a></li><li><a href="TrustPacket.html">TrustPacket</a></li><li><a href="UserAttributePacket.html">UserAttributePacket</a></li><li><a href="UserIDPacket.html">UserIDPacket</a></li></ul>
+    <h2><a href="index.html">Home</a></h2><h3>Functions</h3><ul><li><a href="global.html#armor">armor</a></li><li><a href="global.html#createCleartextMessage">createCleartextMessage</a></li><li><a href="global.html#createMessage">createMessage</a></li><li><a href="global.html#decrypt">decrypt</a></li><li><a href="global.html#decryptKey">decryptKey</a></li><li><a href="global.html#decryptSessionKeys">decryptSessionKeys</a></li><li><a href="global.html#encrypt">encrypt</a></li><li><a href="global.html#encryptKey">encryptKey</a></li><li><a href="global.html#encryptSessionKey">encryptSessionKey</a></li><li><a href="global.html#generateKey">generateKey</a></li><li><a href="global.html#generateSessionKey">generateSessionKey</a></li><li><a href="global.html#readCleartextMessage">readCleartextMessage</a></li><li><a href="global.html#readMessage">readMessage</a></li><li><a href="global.html#readSignature">readSignature</a></li><li><a href="global.html#reformatKey">reformatKey</a></li><li><a href="global.html#revokeKey">revokeKey</a></li><li><a href="global.html#sign">sign</a></li><li><a href="global.html#unarmor">unarmor</a></li><li><a href="global.html#verify">verify</a></li></ul><h3>Modules</h3><ul><li><a href="module-config.html">config</a></li><li><a href="module-enums.html">enums</a></li></ul><h3>Classes</h3><ul><li><a href="AEADEncryptedDataPacket.html">AEADEncryptedDataPacket</a></li><li><a href="CleartextMessage.html">CleartextMessage</a></li><li><a href="CompressedDataPacket.html">CompressedDataPacket</a></li><li><a href="Key.html">Key</a></li><li><a href="LiteralDataPacket.html">LiteralDataPacket</a></li><li><a href="MarkerPacket.html">MarkerPacket</a></li><li><a href="Message.html">Message</a></li><li><a href="OnePassSignaturePacket.html">OnePassSignaturePacket</a></li><li><a href="PacketList.html">PacketList</a></li><li><a href="PaddingPacket.html">PaddingPacket</a></li><li><a href="PrivateKey.html">PrivateKey</a></li><li><a href="PublicKey.html">PublicKey</a></li><li><a href="PublicKeyEncryptedSessionKeyPacket.html">PublicKeyEncryptedSessionKeyPacket</a></li><li><a href="PublicKeyPacket.html">PublicKeyPacket</a></li><li><a href="PublicSubkeyPacket.html">PublicSubkeyPacket</a></li><li><a href="SecretKeyPacket.html">SecretKeyPacket</a></li><li><a href="SecretSubkeyPacket.html">SecretSubkeyPacket</a></li><li><a href="Signature.html">Signature</a></li><li><a href="SignaturePacket.html">SignaturePacket</a></li><li><a href="SymEncryptedIntegrityProtectedDataPacket.html">SymEncryptedIntegrityProtectedDataPacket</a></li><li><a href="SymEncryptedSessionKeyPacket.html">SymEncryptedSessionKeyPacket</a></li><li><a href="SymmetricallyEncryptedDataPacket.html">SymmetricallyEncryptedDataPacket</a></li><li><a href="TrustPacket.html">TrustPacket</a></li><li><a href="UserAttributePacket.html">UserAttributePacket</a></li><li><a href="UserIDPacket.html">UserIDPacket</a></li><li><a href="module-key_Subkey-Subkey.html">Subkey</a></li><li><a href="module-key_User-User.html">User</a></li></ul>
 </nav>
 
 <br class="clear">
 
 <footer>
-    Documentation generated by <a href="https://github.com/jsdoc/jsdoc">JSDoc 3.6.11</a>
+    Documentation generated by <a href="https://github.com/jsdoc/jsdoc">JSDoc 4.0.4</a>
 </footer>
 
 <script> prettyPrint(); </script>

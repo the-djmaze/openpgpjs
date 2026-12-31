@@ -1,3 +1,4 @@
+/** @access private */
 // OpenPGP.js - An OpenPGP implementation in javascript
 // Copyright (C) 2015-2016 Decentral
 //
@@ -15,7 +16,7 @@
 // License along with this library; if not, write to the Free Software
 // Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301  USA
 
-import { UnsupportedError } from '../packet/packet';
+import { UnsupportedError } from '../packet/packet.js';
 
 /**
  * Implementation of type KDF parameters
@@ -25,14 +26,13 @@ import { UnsupportedError } from '../packet/packet';
  * encryption.  The Concatenation Key Derivation Function (Approved
  * Alternative 1) [NIST-SP800-56A] with the KDF hash function that is
  * SHA2-256 [FIPS-180-3] or stronger is REQUIRED.
- * @module type/kdf_params
- * @private
+ * @access private
  */
-
 class KDFParams {
   /**
-   * @param {enums.hash} hash - Hash algorithm
-   * @param {enums.symmetric} cipher - Symmetric algorithm
+   * @param {Object} data
+   * @param {enums.hash} data.hash - Hash algorithm
+   * @param {enums.symmetric} data.cipher - Symmetric algorithm
    */
   constructor(data) {
     if (data) {

@@ -1,8 +1,9 @@
-const { use: chaiUse, expect } = require('chai');
-chaiUse(require('chai-as-promised'));
+import { use as chaiUse, expect } from 'chai';
+import chaiAsPromised from 'chai-as-promised'; // eslint-disable-line import-x/newline-after-import
+chaiUse(chaiAsPromised);
 
-const openpgp = typeof window !== 'undefined' && window.openpgp ? window.openpgp : require('../..');
-const util = require('../../src/util');
+import openpgp from '../initOpenpgp.js';
+import { hexToUint8Array } from '../../src/util.ts';
 
 const { readKey, readCleartextMessage, SignaturePacket } = openpgp;
 
@@ -72,7 +73,7 @@ async function getOtherPubKey() {
 /**
 * The "standalone" signature signed by the victim.
 */
-const STANDALONE_PKT = util.hexToUint8Array('04020108001005025bab730a091055208b2d18ace3ce000059da0800b823eceba1bae016afa584bc67ef931dde167fe683bea58761dac31abaaf223afa4cd41fe609b06f7809f2e01ae8792e08591419e591d652d7580af3b7cdfa27e63dd4838fc7ec2aa485757d6c1c6c33bf305cb8fb7eaa1b47ac00825b08a20606a320e988733294957e03012064b61c74a3d41bfebddd4fdd739ab9e220ae48d32a9edf8ff5aec1e13807fc76cd84b9bba914926a14e6f5aacb0c584fa306b4d11280ff107e6aeee9f68c419c7084dc5504990aa7e31d3e042fa745fdb9ae8207fbc15fc440b5df148252e9c65cccaf3a5d6d6919a5c12912ef41761afde4561ca70696bba37452b32584684fa2d50e4f138e101f13dab6125aa5680bd9658c');
+const STANDALONE_PKT = hexToUint8Array('04020108001005025bab730a091055208b2d18ace3ce000059da0800b823eceba1bae016afa584bc67ef931dde167fe683bea58761dac31abaaf223afa4cd41fe609b06f7809f2e01ae8792e08591419e591d652d7580af3b7cdfa27e63dd4838fc7ec2aa485757d6c1c6c33bf305cb8fb7eaa1b47ac00825b08a20606a320e988733294957e03012064b61c74a3d41bfebddd4fdd739ab9e220ae48d32a9edf8ff5aec1e13807fc76cd84b9bba914926a14e6f5aacb0c584fa306b4d11280ff107e6aeee9f68c419c7084dc5504990aa7e31d3e042fa745fdb9ae8207fbc15fc440b5df148252e9c65cccaf3a5d6d6919a5c12912ef41761afde4561ca70696bba37452b32584684fa2d50e4f138e101f13dab6125aa5680bd9658c');
 async function fakeSignature() {
   // read the template and modify the text to
   // invalidate the signature.
@@ -83,12 +84,12 @@ async function fakeSignature() {
   });
   // read the standalone signature packet
   const tmp = new SignaturePacket();
-  await tmp.read(STANDALONE_PKT);
+  tmp.read(STANDALONE_PKT);
 
   // replace the "text" signature with the
   // "standalone" signature
   fake.signature.packets[0] = tmp;
-  const faked_armored = await fake.armor();
+  const faked_armored = fake.armor();
   // re-read the message to eliminate any
   // behaviour due to cached values.
   fake = await readCleartextMessage({ cleartextMessage: faked_armored });
@@ -101,4 +102,4 @@ async function fakeSignature() {
   expect(signatures).to.have.length(0);
 }
 
-module.exports = () => it('Does not accept non-binary/text signatures', fakeSignature);
+export default () => it('Does not accept non-binary/text signatures', fakeSignature);

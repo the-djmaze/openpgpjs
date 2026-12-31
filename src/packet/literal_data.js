@@ -1,3 +1,5 @@
+/** @access public */
+
 // GPG4Browsers - An OpenPGP implementation in javascript
 // Copyright (C) 2011 Recurity Labs GmbH
 //
@@ -15,9 +17,9 @@
 // License along with this library; if not, write to the Free Software
 // Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301  USA
 
-import * as stream from '@openpgp/web-stream-tools';
-import enums from '../enums';
-import util from '../util';
+import { isArrayStream, passiveClone as streamPassiveClone, parse as streamParse, readToEnd as streamReadToEnd } from '@openpgp/web-stream-tools';
+import enums from '../enums.ts';
+import * as util from '../util.ts';
 
 /**
  * Implementation of the Literal Data Packet (Tag 11)
@@ -35,7 +37,7 @@ class LiteralDataPacket {
    * @param {Date} date - The creation date of the literal package
    */
   constructor(date = new Date()) {
-    this.format = enums.literal.utf8; // default format for literal data packets
+    this.format = enums.literalFormat.utf8; // default format for literal data packets
     this.date = util.normalizeDate(date);
     this.text = null; // textual data representation
     this.data = null; // literal data representation
@@ -46,9 +48,9 @@ class LiteralDataPacket {
    * Set the packet data to a javascript native string, end of line
    * will be normalized to \r\n and by default text is converted to UTF8
    * @param {String | ReadableStream<String>} text - Any native javascript string
-   * @param {enums.literal} [format] - The format of the string of bytes
+   * @param {enums.literalFormat} [format] - The format of the string of bytes
    */
-  setText(text, format = enums.literal.utf8) {
+  setText(text, format = enums.literalFormat.utf8) {
     this.format = format;
     this.text = text;
     this.data = null;
@@ -70,7 +72,7 @@ class LiteralDataPacket {
   /**
    * Set the packet data to value represented by the provided string of bytes.
    * @param {Uint8Array | ReadableStream<Uint8Array>} bytes - The string of bytes
-   * @param {enums.literal} format - The format of the string of bytes
+   * @param {enums.literalFormat} format - The format of the string of bytes
    */
   setBytes(bytes, format) {
     this.format = format;
@@ -90,7 +92,7 @@ class LiteralDataPacket {
       this.data = util.canonicalizeEOL(util.encodeUTF8(this.text));
     }
     if (clone) {
-      return stream.passiveClone(this.data);
+      return streamPassiveClone(this.data);
     }
     return this.data;
   }
@@ -116,14 +118,14 @@ class LiteralDataPacket {
   /**
    * Parsing function for a literal data packet (tag 11).
    *
-   * @param {Uint8Array | ReadableStream<Uint8Array>} input - Payload of a tag 11 packet
+   * @param {Uint8Array | ReadableStream<Uint8Array>} bytes - Payload of a tag 11 packet
    * @returns {Promise<LiteralDataPacket>} Object representation.
    * @async
    */
   async read(bytes) {
-    await stream.parse(bytes, async reader => {
+    await streamParse(bytes, async reader => {
       // - A one-octet field that describes how the data is formatted.
-      const format = await reader.readByte(); // enums.literal
+      const format = await reader.readByte(); // enums.literalFormat
 
       const filename_len = await reader.readByte();
       this.filename = util.decodeUTF8(await reader.readBytes(filename_len));
@@ -131,7 +133,7 @@ class LiteralDataPacket {
       this.date = util.readDate(await reader.readBytes(4));
 
       let data = reader.remainder();
-      if (stream.isArrayStream(data)) data = await stream.readToEnd(data);
+      if (isArrayStream(data)) data = await streamReadToEnd(data);
       this.setBytes(data, format);
     });
   }

@@ -18,17 +18,17 @@
 /**
  * @fileoverview Implementation of ECDSA following RFC6637 for Openpgpjs
  * @module crypto/public_key/elliptic/ecdsa
- * @private
+ * @access private
  */
 
-import enums from '../../../enums';
-import util from '../../../util';
-import { getRandomBytes } from '../../random';
-import hash from '../../hash';
-import { CurveWithOID, webCurves, privateToJWK, rawPublicToJWK, validateStandardParams } from './oid_curves';
-import { getIndutnyCurve, keyFromPrivate, keyFromPublic } from './indutnyKey';
+import enums from '../../../enums.ts';
+import * as util from '../../../util.ts';
+import { getRandomBytes } from '../../random.js';
+import { computeDigest } from '../../hash/index.js';
+import { CurveWithOID, webCurves, privateToJWK, rawPublicToJWK, validateStandardParams, nodeCurves, checkPublicPointEnconding } from './oid_curves.js';
 
-const webCrypto = util.getWebCrypto();
+const webCrypto = util.cryptoProviders.getWebCrypto();
+const nodeCrypto = util.cryptoProviders.getNodeCrypto();
 
 /**
  * Sign a message using the provided key
@@ -46,28 +46,34 @@ const webCrypto = util.getWebCrypto();
  */
 export async function sign(oid, hashAlgo, message, publicKey, privateKey, hashed) {
   const curve = new CurveWithOID(oid);
+  checkPublicPointEnconding(curve, publicKey);
   if (message && !util.isStream(message)) {
     const keyPair = { publicKey, privateKey };
     switch (curve.type) {
-      case 'web': {
+      case 'web':
         // If browser doesn't support a curve, we'll catch it
         try {
           // Need to await to make sure browser succeeds
           return await webSign(curve, hashAlgo, message, keyPair);
         } catch (err) {
-          // We do not fallback if the error is related to key integrity
-          // Unfortunaley Safari does not support p521 and throws a DataError when using it
-          // So we need to always fallback for that curve
-          if (curve.name !== 'p521' && (err.name === 'DataError' || err.name === 'OperationError')) {
+          if (err.name !== 'NotSupportedError') {
             throw err;
           }
-          console.error('Browser did not support signing: ' + err.message);
+          util.printDebugError('Browser did not support signing: ' + err.message);
         }
         break;
-      }
+      case 'node':
+        return nodeSign(curve, hashAlgo, message, privateKey);
     }
   }
-  return ellipticSign(curve, hashed, privateKey);
+
+  const nobleCurve = await util.getNobleCurve(enums.publicKey.ecdsa, curve.name);
+  // lowS: non-canonical sig: https://stackoverflow.com/questions/74338846/ecdsa-signature-verification-mismatch
+  const signature = nobleCurve.sign(hashed, privateKey, { lowS: false, prehash: false });
+  return {
+    r: signature.slice(0, curve.payloadSize),
+    s: signature.slice(curve.payloadSize, curve.payloadSize << 1)
+  };
 }
 
 /**
@@ -79,31 +85,47 @@ export async function sign(oid, hashAlgo, message, publicKey, privateKey, hashed
  * @param {Uint8Array} message - Message to verify
  * @param {Uint8Array} publicKey - Public key used to verify the message
  * @param {Uint8Array} hashed - The hashed message
- * @returns {Boolean}
+ * @returns {Promise<Boolean>}
  * @async
  */
 export async function verify(oid, hashAlgo, signature, message, publicKey, hashed) {
   const curve = new CurveWithOID(oid);
+  checkPublicPointEnconding(curve, publicKey);
+  // See https://github.com/openpgpjs/openpgpjs/pull/948.
+  // NB: the impact was more likely limited to Brainpool curves, since thanks
+  // to WebCrypto availability, NIST curve should not have been affected.
+  // Similarly, secp256k1 should have been used rarely enough.
+  // However, we implement the fix for all curves, since it's only needed in case of
+  // verification failure, which is unexpected, hence a minor slowdown is acceptable.
+  const tryFallbackVerificationForOldBug = async () => (
+    hashed[0] === 0 ?
+      jsVerify(curve, signature, hashed.subarray(1), publicKey) :
+      false
+  );
+
   if (message && !util.isStream(message)) {
     switch (curve.type) {
       case 'web':
         try {
           // Need to await to make sure browser succeeds
-          return await webVerify(curve, hashAlgo, signature, message, publicKey);
+          const verified = await webVerify(curve, hashAlgo, signature, message, publicKey);
+          return verified || tryFallbackVerificationForOldBug();
         } catch (err) {
-          // We do not fallback if the error is related to key integrity
-          // Unfortunately Safari does not support p521 and throws a DataError when using it
-          // So we need to always fallback for that curve
-          if (curve.name !== 'p521' && (err.name === 'DataError' || err.name === 'OperationError')) {
+          if (err.name !== 'NotSupportedError') {
             throw err;
           }
-          console.error('Browser did not support verifying: ' + err.message);
+          util.printDebugError('Browser did not support verifying: ' + err.message);
         }
         break;
+      case 'node': {
+        const verified = nodeVerify(curve, hashAlgo, signature, message, publicKey);
+        return verified || tryFallbackVerificationForOldBug();
+      }
     }
   }
-  const digest = (typeof hashAlgo === 'undefined') ? message : hashed;
-  return ellipticVerify(curve, signature, digest, publicKey);
+
+  const verified = await jsVerify(curve, signature, hashed, publicKey);
+  return verified || tryFallbackVerificationForOldBug();
 }
 
 /**
@@ -124,14 +146,15 @@ export async function validateParams(oid, Q, d) {
   // To speed up the validation, we try to use node- or webcrypto when available
   // and sign + verify a random message
   switch (curve.type) {
-    case 'web': {
-      const message = await getRandomBytes(8);
+    case 'web':
+    case 'node': {
+      const message = getRandomBytes(8);
       const hashAlgo = enums.hash.sha256;
-      const hashed = await hash.digest(hashAlgo, message);
+      const hashed = await computeDigest(hashAlgo, message);
       try {
         const signature = await sign(oid, hashAlgo, message, Q, d, hashed);
         return await verify(oid, hashAlgo, signature, message, Q, hashed);
-      } catch (err) {
+      } catch {
         return false;
       }
     }
@@ -147,20 +170,14 @@ export async function validateParams(oid, Q, d) {
 //                      //
 //////////////////////////
 
-async function ellipticSign(curve, hashed, privateKey) {
-  const indutnyCurve = await getIndutnyCurve(curve.name);
-  const key = keyFromPrivate(indutnyCurve, privateKey);
-  const signature = key.sign(hashed);
-  return {
-    r: signature.r.toArrayLike(Uint8Array),
-    s: signature.s.toArrayLike(Uint8Array)
-  };
-}
-
-async function ellipticVerify(curve, signature, digest, publicKey) {
-  const indutnyCurve = await getIndutnyCurve(curve.name);
-  const key = keyFromPublic(indutnyCurve, publicKey);
-  return key.verify(digest, signature);
+/**
+ * Fallback javascript implementation of ECDSA verification.
+ * To be used if no native implementation is available for the given curve/operation.
+ */
+async function jsVerify(curve, signature, hashed, publicKey) {
+  const nobleCurve = await util.getNobleCurve(enums.publicKey.ecdsa, curve.name);
+  // lowS: non-canonical sig: https://stackoverflow.com/questions/74338846/ecdsa-signature-verification-mismatch
+  return nobleCurve.verify(util.concatUint8Array([signature.r, signature.s]), hashed, publicKey, { lowS: false, prehash: false });
 }
 
 async function webSign(curve, hashAlgo, message, keyPair) {
@@ -222,5 +239,45 @@ async function webVerify(curve, hashAlgo, { r, s }, message, publicKey) {
   );
 }
 
-// Originally written by Owen Smith https://github.com/omsmith
-// Adapted on Feb 2018 from https://github.com/Brightspace/node-jwk-to-pem/
+function nodeSign(curve, hashAlgo, message, privateKey) {
+  // JWT encoding cannot be used for now, as Brainpool curves are not supported
+  const ecKeyUtils = util.nodeRequire('eckey-utils');
+  const nodeBuffer = util.getNodeBuffer();
+  const { privateKey: derPrivateKey } = ecKeyUtils.generateDer({
+    curveName: nodeCurves[curve.name],
+    privateKey: nodeBuffer.from(privateKey)
+  });
+
+  const signInstance = nodeCrypto.createSign(enums.read(enums.hash, hashAlgo));
+  signInstance.write(message);
+  signInstance.end();
+
+  const signature = new Uint8Array(signInstance.sign({ key: derPrivateKey, format: 'der', type: 'sec1', dsaEncoding: 'ieee-p1363' }));
+  const len = curve.payloadSize;
+
+  return {
+    r: signature.subarray(0, len),
+    s: signature.subarray(len, len << 1)
+  };
+}
+
+function nodeVerify(curve, hashAlgo, { r, s }, message, publicKey) {
+  const ecKeyUtils = util.nodeRequire('eckey-utils');
+  const nodeBuffer = util.getNodeBuffer();
+  const { publicKey: derPublicKey } = ecKeyUtils.generateDer({
+    curveName: nodeCurves[curve.name],
+    publicKey: nodeBuffer.from(publicKey)
+  });
+
+  const verifyInstance = nodeCrypto.createVerify(enums.read(enums.hash, hashAlgo));
+  verifyInstance.write(message);
+  verifyInstance.end();
+
+  const signature = util.concatUint8Array([r, s]);
+
+  try {
+    return verifyInstance.verify({ key: derPublicKey, format: 'der', type: 'spki', dsaEncoding: 'ieee-p1363' }, signature);
+  } catch {
+    return false;
+  }
+}

@@ -1,3 +1,4 @@
+/** @access public */
 // GPG4Browsers - An OpenPGP implementation in javascript
 // Copyright (C) 2011 Recurity Labs GmbH
 //
@@ -15,14 +16,14 @@
 // License along with this library; if not, write to the Free Software
 // Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301  USA
 
-import { armor, unarmor } from './encoding/armor';
-import { PacketList, SignaturePacket } from './packet';
-import enums from './enums';
-import util from './util';
-import defaultConfig from './config';
+import { armor, unarmor } from './encoding/armor.js';
+import { PacketList, SignaturePacket } from './packet/index.js';
+import enums from './enums.ts';
+import { constructAllowedPackets, isString, isUint8Array } from './util.ts';
+import defaultConfig from './config.ts';
 
 // A Signature can contain the following packets
-const allowedPackets = /*#__PURE__*/ util.constructAllowedPackets([SignaturePacket]);
+const allowedPackets = /*#__PURE__*/ constructAllowedPackets([SignaturePacket]);
 
 /**
  * Class that represents an OpenPGP signature.
@@ -49,7 +50,9 @@ export class Signature {
    * @returns {ReadableStream<String>} ASCII armor.
    */
   armor(config = defaultConfig) {
-    return armor(enums.armor.signature, this.write(), undefined, undefined, undefined, config);
+    // An ASCII-armored sequence of Signature packets that only includes v6 Signature packets MUST NOT contain a CRC24 footer.
+    const emitChecksum = this.packets.some(packet => packet.constructor.tag === SignaturePacket.tag && packet.version !== 6);
+    return armor(enums.armor.signature, this.write(), undefined, undefined, undefined, emitChecksum, config);
   }
 
   /**
@@ -77,10 +80,10 @@ export async function readSignature({ armoredSignature, binarySignature, config,
   if (!input) {
     throw new Error('readSignature: must pass options object containing `armoredSignature` or `binarySignature`');
   }
-  if (armoredSignature && !util.isString(armoredSignature)) {
+  if (armoredSignature && !isString(armoredSignature)) {
     throw new Error('readSignature: options.armoredSignature must be a string');
   }
-  if (binarySignature && !util.isUint8Array(binarySignature)) {
+  if (binarySignature && !isUint8Array(binarySignature)) {
     throw new Error('readSignature: options.binarySignature must be a Uint8Array');
   }
   const unknownOptions = Object.keys(rest); if (unknownOptions.length > 0) throw new Error(`Unknown option: ${unknownOptions.join(', ')}`);

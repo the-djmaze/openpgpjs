@@ -1,13 +1,14 @@
 // Modified by ProtonTech AG
 
 // Adapted from https://github.com/artjomb/cryptojs-extension/blob/8c61d159/test/eax.js
-const sandbox = require('sinon/lib/sinon/sandbox');
-const { use: chaiUse, expect } = require('chai');
-chaiUse(require('chai-as-promised'));
+import sinon from 'sinon';
+import { use as chaiUse, expect } from 'chai';
+import chaiAsPromised from 'chai-as-promised'; // eslint-disable-line import-x/newline-after-import
+chaiUse(chaiAsPromised);
 
-const openpgp = typeof window !== 'undefined' && window.openpgp ? window.openpgp : require('../..');
-const EAX = require('../../src/crypto/mode/eax');
-const util = require('../../src/util');
+import openpgp from '../initOpenpgp.js';
+import { cipherMode } from '../../src/crypto/index.js';
+import * as util from '../../src/util.ts';
 
 function testAESEAX() {
   it('Passes all test vectors', async function() {
@@ -94,7 +95,8 @@ function testAESEAX() {
       const headerBytes = util.hexToUint8Array(vec.header);
       const ctBytes = util.hexToUint8Array(vec.ct);
 
-      const eax = await EAX(cipher, keyBytes);
+      const eaxMode = cipherMode.getAEADMode(openpgp.enums.aead.eax);
+      const eax = await eaxMode(cipher, keyBytes);
 
       // encryption test
       let ct = await eax.encrypt(msgBytes, nonceBytes, headerBytes);
@@ -124,30 +126,22 @@ function testAESEAX() {
 }
 
 /* eslint-disable no-invalid-this */
-module.exports = () => describe('Symmetric AES-EAX', function() {
+export default () => describe('Symmetric AES-EAX', function() {
   let sinonSandbox;
   let getWebCryptoStub;
-  let getNodeCryptoStub;
 
   const disableNative = () => {
     enableNative();
     // stubbed functions return undefined
-    getWebCryptoStub = sinonSandbox.stub(util, 'getWebCrypto');
-    getNodeCryptoStub = sinonSandbox.stub(util, 'getNodeCrypto');
+    getWebCryptoStub = sinonSandbox.stub(util.cryptoProviders, 'getWebCrypto');
   };
   const enableNative = () => {
     getWebCryptoStub && getWebCryptoStub.restore();
-    getNodeCryptoStub && getNodeCryptoStub.restore();
   };
 
   describe('Symmetric AES-EAX (native)', function() {
-    before(function () {
-      const detectNative = () => !!(util.getWebCrypto() || util.getNodeCrypto());
-      if (!detectNative()) { this.skip(); }
-    });
-
     beforeEach(function () {
-      sinonSandbox = sandbox.create();
+      sinonSandbox = sinon.createSandbox();
       enableNative();
     });
 
@@ -158,9 +152,9 @@ module.exports = () => describe('Symmetric AES-EAX', function() {
     testAESEAX();
   });
 
-  describe('Symmetric AES-EAX (asm.js fallback)', function() {
+  describe('Symmetric AES-EAX (non-native fallback)', function() {
     beforeEach(function () {
-      sinonSandbox = sandbox.create();
+      sinonSandbox = sinon.createSandbox();
       disableNative();
     });
 

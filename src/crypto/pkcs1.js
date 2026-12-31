@@ -21,12 +21,12 @@
  * @see module:crypto/public_key/elliptic/ecdh
  * @see PublicKeyEncryptedSessionKeyPacket
  * @module crypto/pkcs1
- * @private
+ * @access private
  */
 
-import { getRandomBytes } from './random';
-import hash from './hash';
-import util from '../util';
+import { getRandomBytes } from './random.js';
+import { getHashByteLength } from './hash/index.js';
+import { selectUint8Array } from '../util.ts';
 
 /**
  * ASN1 object identifiers for hashes
@@ -45,6 +45,10 @@ hash_headers[10] = [0x30, 0x51, 0x30, 0x0d, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 
   0x00, 0x04, 0x40];
 hash_headers[11] = [0x30, 0x2d, 0x30, 0x0d, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x04, 0x05,
   0x00, 0x04, 0x1C];
+hash_headers[12] = [0x30, 0x31, 0x30, 0x0D, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x08, 0x05,
+  0x00, 0x04, 0x20];
+hash_headers[14] = [0x30, 0x51, 0x30, 0x0D, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02, 0x0a, 0x05,
+  0x00, 0x04, 0x40];
 
 /**
  * Create padding with secure random data
@@ -115,7 +119,7 @@ export function emeDecode(encoded, randomPayload) {
   const isValidPadding = encoded[0] === 0 & encoded[1] === 2 & psLen >= 8 & !separatorNotFound;
 
   if (randomPayload) {
-    return util.selectUint8Array(isValidPadding, payload, randomPayload);
+    return selectUint8Array(isValidPadding, payload, randomPayload);
   }
 
   if (isValidPadding) {
@@ -133,9 +137,9 @@ export function emeDecode(encoded, randomPayload) {
  * @param {Integer} emLen - Intended length in octets of the encoded message
  * @returns {Uint8Array} Encoded message.
  */
-export async function emsaEncode(algo, hashed, emLen) {
+export function emsaEncode(algo, hashed, emLen) {
   let i;
-  if (hashed.length !== hash.getHashByteLength(algo)) {
+  if (hashed.length !== getHashByteLength(algo)) {
     throw new Error('Invalid hash length');
   }
   // produce an ASN.1 DER value for the hash function used.

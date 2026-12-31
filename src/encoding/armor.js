@@ -1,3 +1,5 @@
+/** @access private */
+
 // GPG4Browsers - An OpenPGP implementation in javascript
 // Copyright (C) 2011 Recurity Labs GmbH
 //
@@ -15,15 +17,15 @@
 // License along with this library; if not, write to the Free Software
 // Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301  USA
 
-import * as stream from '@openpgp/web-stream-tools';
-import * as base64 from './base64';
-import enums from '../enums';
-import util from '../util';
-import defaultConfig from '../config';
+import { transform as streamTransform, transformPair as streamTransformPair, getReader as streamGetReader, getWriter as streamGetWriter, isArrayStream, readToEnd as streamReadToEnd, passiveClone as streamPassiveClone } from '@openpgp/web-stream-tools';
+import { encode as encodeBase64, decode as decodeBase64 } from './base64.js';
+import enums from '../enums.ts';
+import { concat as streamConcat, printDebugError, removeTrailingSpaces } from '../util.ts';
+import defaultConfig from '../config.ts';
 
 /**
  * Finds out which Ascii Armoring type is used. Throws error if unknown type.
- * @param {String} text - ascii armored text
+ * @param {String} headerLine - ascii armored header line
  * @returns {Integer} 0 = MESSAGE PART n of m.
  *         1 = MESSAGE PART n
  *         2 = SIGNED MESSAGE
@@ -33,10 +35,10 @@ import defaultConfig from '../config';
  *         6 = SIGNATURE
  * @private
  */
-function getType(text) {
-  const reHeader = /^-----BEGIN PGP (MESSAGE, PART \d+\/\d+|MESSAGE, PART \d+|SIGNED MESSAGE|MESSAGE|PUBLIC KEY BLOCK|PRIVATE KEY BLOCK|SIGNATURE)-----$/m;
+function getType(headerLine) {
+  const reHeader = /^-----BEGIN PGP (MESSAGE, PART \d+\/\d+|MESSAGE, PART \d+|SIGNED MESSAGE|MESSAGE|PUBLIC KEY BLOCK|PRIVATE KEY BLOCK|SIGNATURE)-----[ \t\r\n]*$/;
 
-  const header = text.match(reHeader);
+  const header = headerLine.match(reHeader);
 
   if (!header) {
     throw new Error('Unknown ASCII armor type');
@@ -47,33 +49,33 @@ function getType(text) {
   // parts, and this is the Xth part out of Y.
   if (/MESSAGE, PART \d+\/\d+/.test(header[1])) {
     return enums.armor.multipartSection;
-  } else
+  }
   // BEGIN PGP MESSAGE, PART X
   // Used for multi-part messages, where this is the Xth part of an
   // unspecified number of parts. Requires the MESSAGE-ID Armor
   // Header to be used.
   if (/MESSAGE, PART \d+/.test(header[1])) {
     return enums.armor.multipartLast;
-  } else
+  }
   // BEGIN PGP SIGNED MESSAGE
   if (/SIGNED MESSAGE/.test(header[1])) {
     return enums.armor.signed;
-  } else
+  }
   // BEGIN PGP MESSAGE
   // Used for signed, encrypted, or compressed files.
   if (/MESSAGE/.test(header[1])) {
     return enums.armor.message;
-  } else
+  }
   // BEGIN PGP PUBLIC KEY BLOCK
   // Used for armoring public keys.
   if (/PUBLIC KEY BLOCK/.test(header[1])) {
     return enums.armor.publicKey;
-  } else
+  }
   // BEGIN PGP PRIVATE KEY BLOCK
   // Used for armoring private keys.
   if (/PRIVATE KEY BLOCK/.test(header[1])) {
     return enums.armor.privateKey;
-  } else
+  }
   // BEGIN PGP SIGNATURE
   // Used for detached signatures, OpenPGP/MIME signatures, and
   // cleartext signatures. Note that PGP 2.x uses BEGIN PGP MESSAGE
@@ -107,7 +109,6 @@ function addheader(customComment, config) {
   return result;
 }
 
-
 /**
  * Calculates a checksum over the given data and returns it base64 encoded
  * @param {String | ReadableStream<String>} data - Data to create a CRC-24 checksum for
@@ -116,7 +117,7 @@ function addheader(customComment, config) {
  */
 function getCheckSum(data) {
   const crc = createcrc24(data);
-  return base64.encode(crc);
+  return encodeBase64(crc);
 }
 
 // https://create.stephan-brumme.com/crc32/#slicing-by-8-overview
@@ -164,7 +165,7 @@ const isLittleEndian = (function() {
  */
 function createcrc24(input) {
   let crc = 0xCE04B7;
-  return stream.transform(input, value => {
+  return streamTransform(input, value => {
     const len32 = isLittleEndian ? Math.floor(value.length / 4) : 0;
     const arr32 = new Uint32Array(value.buffer, value.byteOffset, len32);
     for (let i = 0; i < len32; i++) {
@@ -192,33 +193,30 @@ function createcrc24(input) {
 function verifyHeaders(headers) {
   for (let i = 0; i < headers.length; i++) {
     if (!/^([^\s:]|[^\s:][^:]*[^\s:]): .+$/.test(headers[i])) {
-      throw new Error('Improperly formatted armor header: ' + headers[i]);
+      printDebugError(new Error('Improperly formatted armor header: ' + headers[i]));
     }
     if (!/^(Version|Comment|MessageID|Hash|Charset): .+$/.test(headers[i])) {
-      console.error(new Error('Unknown header: ' + headers[i]));
+      printDebugError(new Error('Unknown header: ' + headers[i]));
     }
   }
 }
 
 /**
- * Splits a message into two parts, the body and the checksum. This is an internal function
- * @param {String} text - OpenPGP armored message part
- * @returns {Object} An object with attribute "body" containing the body.
- * and an attribute "checksum" containing the checksum.
+ * Remove the (optional) checksum from an armored message.
+ * @param {String} text - OpenPGP armored message
+ * @returns {String} The body of the armored message.
  * @private
  */
-function splitChecksum(text) {
+function removeChecksum(text) {
   let body = text;
-  let checksum = '';
 
   const lastEquals = text.lastIndexOf('=');
 
   if (lastEquals >= 0 && lastEquals !== text.length - 1) { // '=' as the last char means no checksum
     body = text.slice(0, lastEquals);
-    checksum = text.slice(lastEquals + 1).substr(0, 4);
   }
 
-  return { body: body, checksum: checksum };
+  return body;
 }
 
 /**
@@ -230,12 +228,11 @@ function splitChecksum(text) {
  * @async
  * @static
  */
-export function unarmor(input, config = defaultConfig) {
-  // eslint-disable-next-line no-async-promise-executor
-  return new Promise(async (resolve, reject) => {
+export function unarmor(input) {
+  return new Promise((resolve, reject) => {
     try {
-      const reSplit = /^-----[^-]+-----$/m;
-      const reEmptyLine = /^[ \f\r\t\u00a0\u2000-\u200a\u202f\u205f\u3000]*$/;
+      const reSplit = /^-----[^-]+-----[ \t\r]*$/m;
+      const reEmptyLine = /^[ \t\r\n]*$/;
 
       let type;
       const headers = [];
@@ -243,17 +240,14 @@ export function unarmor(input, config = defaultConfig) {
       let headersDone;
       let text = [];
       let textDone;
-      let checksum;
-      let data = base64.decode(stream.transformPair(input, async (readable, writable) => {
-        const reader = stream.getReader(readable);
+      const data = decodeBase64(streamTransformPair(input, async (readable, writable) => {
+        const reader = streamGetReader(readable);
         try {
           while (true) {
             let line = await reader.readLine();
             if (line === undefined) {
               throw new Error('Misformed armored text');
             }
-            // remove trailing whitespace at end of lines
-            line = util.removeTrailingSpaces(line.replace(/[\r\n]/g, ''));
             if (!type) {
               if (reSplit.test(line)) {
                 type = getType(line);
@@ -263,21 +257,24 @@ export function unarmor(input, config = defaultConfig) {
                 reject(new Error('Mandatory blank line missing between armor headers and armor data'));
               }
               if (!reEmptyLine.test(line)) {
-                lastHeaders.push(line);
+                lastHeaders.push(line.replace(/[ \t\r\n]+$/, ''));
               } else {
                 verifyHeaders(lastHeaders);
                 headersDone = true;
-                if (textDone || type !== 2) {
+                if (textDone || type !== enums.armor.signed) {
                   resolve({ text, data, headers, type });
                   break;
                 }
               }
-            } else if (!textDone && type === 2) {
+            } else if (!textDone && type === enums.armor.signed) {
               if (!reSplit.test(line)) {
-                // Reverse dash-escaping for msg
+                // Reverse dash-escaping for CSF message body
                 text.push(line.replace(/^- /, ''));
               } else {
-                text = text.join('\r\n');
+                // Join the lines (which already include '\n's)
+                text = text.join('');
+                // Remove the final newline, which is not part of the signed text
+                text = text.substring(0, text.length - 1);
                 textDone = true;
                 verifyHeaders(lastHeaders);
                 lastHeaders = [];
@@ -289,7 +286,7 @@ export function unarmor(input, config = defaultConfig) {
           reject(e);
           return;
         }
-        const writer = stream.getWriter(writable);
+        const writer = streamGetWriter(writable);
         try {
           while (true) {
             await writer.ready;
@@ -304,14 +301,13 @@ export function unarmor(input, config = defaultConfig) {
               let remainder = await reader.readToEnd();
               if (!remainder.length) remainder = '';
               remainder = line + remainder;
-              remainder = util.removeTrailingSpaces(remainder.replace(/\r/g, ''));
+              remainder = removeTrailingSpaces(remainder);
               const parts = remainder.split(reSplit);
               if (parts.length === 1) {
                 throw new Error('Misformed armored text');
               }
-              const split = splitChecksum(parts[0].slice(0, -1));
-              checksum = split.checksum;
-              await writer.write(split.body);
+              const body = removeChecksum(parts[0].slice(0, -1));
+              await writer.write(body);
               break;
             }
           }
@@ -321,30 +317,12 @@ export function unarmor(input, config = defaultConfig) {
           await writer.abort(e);
         }
       }));
-      data = stream.transformPair(data, async (readable, writable) => {
-        const checksumVerified = stream.readToEnd(getCheckSum(stream.passiveClone(readable)));
-        checksumVerified.catch(() => {});
-        await stream.pipe(readable, writable, {
-          preventClose: true
-        });
-        const writer = stream.getWriter(writable);
-        try {
-          const checksumVerifiedString = (await checksumVerified).replace('\n', '');
-          if (checksum !== checksumVerifiedString && (checksum || config.checksumRequired)) {
-            throw new Error('Ascii armor integrity check failed');
-          }
-          await writer.ready;
-          await writer.close();
-        } catch (e) {
-          await writer.abort(e);
-        }
-      });
     } catch (e) {
       reject(e);
     }
   }).then(async result => {
-    if (stream.isArrayStream(result.data)) {
-      result.data = await stream.readToEnd(result.data);
+    if (isArrayStream(result.data)) {
+      result.data = await streamReadToEnd(result.data);
     }
     return result;
   });
@@ -358,10 +336,13 @@ export function unarmor(input, config = defaultConfig) {
  * @param {Integer} [partIndex]
  * @param {Integer} [partTotal]
  * @param {String} [customComment] - Additional comment to add to the armored string
+ * @param {Boolean} [emitChecksum] - Whether to compute and include the CRC checksum
+ *  (NB: some types of data must not include it, but compliance is left as responsibility of the caller: this function does not carry out any checks)
+ * @param {Object} [config] - Full configuration, defaults to openpgp.config
  * @returns {String | ReadableStream<String>} Armored text.
  * @static
  */
-export function armor(messageType, body, partIndex, partTotal, customComment, config = defaultConfig) {
+export function armor(messageType, body, partIndex, partTotal, customComment, emitChecksum = false, config = defaultConfig) {
   let text;
   let hash;
   if (messageType === enums.armor.signed) {
@@ -369,62 +350,65 @@ export function armor(messageType, body, partIndex, partTotal, customComment, co
     hash = body.hash;
     body = body.data;
   }
-  const bodyClone = stream.passiveClone(body);
+  // unless explicitly forbidden by the spec, we need to include the checksum to work around a GnuPG bug
+  // where data fails to be decoded if the base64 ends with no padding chars (=) (see https://dev.gnupg.org/T7071)
+  const maybeBodyClone = emitChecksum && streamPassiveClone(body);
+
   const result = [];
   switch (messageType) {
     case enums.armor.multipartSection:
       result.push('-----BEGIN PGP MESSAGE, PART ' + partIndex + '/' + partTotal + '-----\n');
       result.push(addheader(customComment, config));
-      result.push(base64.encode(body));
-      result.push('=', getCheckSum(bodyClone));
+      result.push(encodeBase64(body));
+      maybeBodyClone && result.push('=', getCheckSum(maybeBodyClone));
       result.push('-----END PGP MESSAGE, PART ' + partIndex + '/' + partTotal + '-----\n');
       break;
     case enums.armor.multipartLast:
       result.push('-----BEGIN PGP MESSAGE, PART ' + partIndex + '-----\n');
       result.push(addheader(customComment, config));
-      result.push(base64.encode(body));
-      result.push('=', getCheckSum(bodyClone));
+      result.push(encodeBase64(body));
+      maybeBodyClone && result.push('=', getCheckSum(maybeBodyClone));
       result.push('-----END PGP MESSAGE, PART ' + partIndex + '-----\n');
       break;
     case enums.armor.signed:
       result.push('-----BEGIN PGP SIGNED MESSAGE-----\n');
-      result.push('Hash: ' + hash + '\n\n');
+      result.push(hash ? `Hash: ${hash}\n\n` : '\n');
       result.push(text.replace(/^-/mg, '- -'));
       result.push('\n-----BEGIN PGP SIGNATURE-----\n');
       result.push(addheader(customComment, config));
-      result.push(base64.encode(body));
-      result.push('=', getCheckSum(bodyClone));
+      result.push(encodeBase64(body));
+      maybeBodyClone && result.push('=', getCheckSum(maybeBodyClone));
       result.push('-----END PGP SIGNATURE-----\n');
       break;
     case enums.armor.message:
       result.push('-----BEGIN PGP MESSAGE-----\n');
       result.push(addheader(customComment, config));
-      result.push(base64.encode(body));
-      result.push('=', getCheckSum(bodyClone));
+      result.push(encodeBase64(body));
+      maybeBodyClone && result.push('=', getCheckSum(maybeBodyClone));
       result.push('-----END PGP MESSAGE-----\n');
       break;
     case enums.armor.publicKey:
       result.push('-----BEGIN PGP PUBLIC KEY BLOCK-----\n');
       result.push(addheader(customComment, config));
-      result.push(base64.encode(body));
-      result.push('=', getCheckSum(bodyClone));
+      result.push(encodeBase64(body));
+      maybeBodyClone && result.push('=', getCheckSum(maybeBodyClone));
       result.push('-----END PGP PUBLIC KEY BLOCK-----\n');
       break;
     case enums.armor.privateKey:
       result.push('-----BEGIN PGP PRIVATE KEY BLOCK-----\n');
       result.push(addheader(customComment, config));
-      result.push(base64.encode(body));
-      result.push('=', getCheckSum(bodyClone));
+      result.push(encodeBase64(body));
+      maybeBodyClone && result.push('=', getCheckSum(maybeBodyClone));
       result.push('-----END PGP PRIVATE KEY BLOCK-----\n');
       break;
     case enums.armor.signature:
       result.push('-----BEGIN PGP SIGNATURE-----\n');
       result.push(addheader(customComment, config));
-      result.push(base64.encode(body));
-      result.push('=', getCheckSum(bodyClone));
+      result.push(encodeBase64(body));
+      maybeBodyClone && result.push('=', getCheckSum(maybeBodyClone));
       result.push('-----END PGP SIGNATURE-----\n');
       break;
   }
 
-  return util.concat(result);
+  return streamConcat(result);
 }

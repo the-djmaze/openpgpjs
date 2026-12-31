@@ -1,8 +1,14 @@
 {
-  "exclude": [
-    "./build/"
-  ],
   "compilerOptions": {
-    "strict": true
+    "strict": true,
+    "target": "es2022",
+    "module": "esnext",
+    "moduleResolution": "Bundler",
+    "types": ["node"],
+    "rewriteRelativeImportExtensions": true,
+    "allowJs": true,
+    "paths": {
+      "openpgp": [ "." ]
+    },
   }
 }

@@ -1,19 +1,18 @@
-const sandbox = require('sinon/lib/sinon/sandbox');
-const { use: chaiUse, expect } = require('chai');
-chaiUse(require('chai-as-promised'));
+import sinon from 'sinon';
+import { use as chaiUse, expect } from 'chai';
+import chaiAsPromised from 'chai-as-promised'; // eslint-disable-line import-x/newline-after-import
+chaiUse(chaiAsPromised);
 
-const openpgp = typeof window !== 'undefined' && window.openpgp ? window.openpgp : require('../..');
-const crypto = require('../../src/crypto');
-const util = require('../../src/util');
+import openpgp from '../initOpenpgp.js';
+import * as crypto from '../../src/crypto/index.js';
+import * as util from '../../src/util.ts';
 
-
-module.exports = () => describe('Symmetric AES-GCM (experimental)', function() {
+export default () => describe('Symmetric AES-GCM', function() {
   let sinonSandbox;
   let getWebCryptoStub;
-  let getNodeCryptoStub;
 
   beforeEach(function () {
-    sinonSandbox = sandbox.create();
+    sinonSandbox = sinon.createSandbox();
     enableNative();
   });
 
@@ -23,13 +22,12 @@ module.exports = () => describe('Symmetric AES-GCM (experimental)', function() {
 
   const disableNative = () => {
     enableNative();
-    // stubbed functions return undefined
-    getWebCryptoStub = sinonSandbox.stub(util, 'getWebCrypto');
-    getNodeCryptoStub = sinonSandbox.stub(util, 'getNodeCrypto');
+    getWebCryptoStub = sinonSandbox.stub(util.cryptoProviders, 'getWebCrypto').returns({
+      importKey: () => { const e = new Error('getWebCrypto is mocked'); e.name = 'NotSupportedError'; throw e; }
+    });
   };
   const enableNative = () => {
     getWebCryptoStub && getWebCryptoStub.restore();
-    getNodeCryptoStub && getNodeCryptoStub.restore();
   };
 
   function testAESGCM(plaintext, nativeEncrypt, nativeDecrypt) {
@@ -38,25 +36,22 @@ module.exports = () => describe('Symmetric AES-GCM (experimental)', function() {
     );
     aesAlgoNames.forEach(function(algoName) {
       it(algoName, async function() {
-        const nodeCrypto = util.getNodeCrypto();
-        const webCrypto = util.getWebCrypto();
-        if (!nodeCrypto && !webCrypto) {
-          this.skip(); // eslint-disable-line no-invalid-this
-        }
+        const webCrypto = util.cryptoProviders.getWebCrypto();
         const algo = openpgp.enums.write(openpgp.enums.symmetric, algoName);
         const key = crypto.generateSessionKey(algo);
-        const iv = crypto.random.getRandomBytes(crypto.mode.gcm.ivLength);
+        const gcmMode = crypto.cipherMode.getAEADMode(openpgp.enums.aead.gcm);
+        const iv = crypto.getRandomBytes(gcmMode.ivLength);
 
-        const nativeEncryptSpy = nodeCrypto ? sinonSandbox.spy(nodeCrypto, 'createCipheriv') : sinonSandbox.spy(webCrypto, 'encrypt');
-        const nativeDecryptSpy = nodeCrypto ? sinonSandbox.spy(nodeCrypto, 'createDecipheriv') : sinonSandbox.spy(webCrypto, 'decrypt');
+        const nativeEncryptSpy = sinonSandbox.spy(webCrypto, 'encrypt');
+        const nativeDecryptSpy = sinonSandbox.spy(webCrypto, 'decrypt');
 
         nativeEncrypt || disableNative();
-        let modeInstance = await crypto.mode.gcm(algo, key);
+        let modeInstance = await gcmMode(algo, key);
         const ciphertext = await modeInstance.encrypt(util.stringToUint8Array(plaintext), iv);
         enableNative();
 
         nativeDecrypt || disableNative();
-        modeInstance = await crypto.mode.gcm(algo, key);
+        modeInstance = await gcmMode(algo, key);
         const decrypted = await modeInstance.decrypt(util.stringToUint8Array(util.uint8ArrayToString(ciphertext)), iv);
         enableNative();
 
@@ -74,13 +69,15 @@ module.exports = () => describe('Symmetric AES-GCM (experimental)', function() {
 
   describe('Symmetric AES-GCM (native)', function() {
     testAESGCM('12345678901234567890123456789012345678901234567890', true, true);
+    // empty messages gave issues in eg older Safari versions; ensure support
+    testAESGCM('', true, true);
   });
 
-  describe('Symmetric AES-GCM (asm.js fallback)', function() {
+  describe('Symmetric AES-GCM (non-native)', function() {
     testAESGCM('12345678901234567890123456789012345678901234567890', false, false);
   });
 
-  describe('Symmetric AES-GCM (native encrypt, asm.js decrypt)', function() {
+  describe('Symmetric AES-GCM (native encrypt, non-native decrypt)', function() {
     testAESGCM('12345678901234567890123456789012345678901234567890', true, false);
   });
 });

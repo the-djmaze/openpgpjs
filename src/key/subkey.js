@@ -1,12 +1,12 @@
 /**
  * @module key/Subkey
- * @private
+ * @access private
  */
 
-import enums from '../enums';
-import * as helper from './helper';
-import { PacketList } from '../packet';
-import defaultConfig from '../config';
+import enums, { assertEnum } from '../enums.ts';
+import * as helper from './helper.js';
+import { PacketList } from '../packet/index.js';
+import defaultConfig from '../config.ts';
 
 /**
  * Class that represents a subkey packet and the relevant signatures.
@@ -58,7 +58,7 @@ class Subkey {
    * @param  {PublicSubkeyPacket|
    *          SecretSubkeyPacket|
    *          PublicKeyPacket|
-   *          SecretKeyPacket} key, optional The key to verify the signature
+   *          SecretKeyPacket} [key] optional key to verify the signature
    * @param {Date} [date] - Use the given date for verification instead of the current time
    * @param {Object} [config] - Full configuration, defaults to openpgp.config
    * @returns {Promise<Boolean>} True if the binding signature is revoked.
@@ -113,7 +113,7 @@ class Subkey {
     let bindingSignature;
     try {
       bindingSignature = await helper.getLatestValidSignature(this.bindingSignatures, primaryKey, enums.signature.subkeyBinding, dataToVerify, date, config);
-    } catch (e) {
+    } catch {
       return null;
     }
     const keyExpiry = helper.getKeyExpirationTime(this.keyPacket, bindingSignature);
@@ -154,7 +154,7 @@ class Subkey {
       try {
         await srcBindSig.verify(primaryKey, enums.signature.subkeyBinding, dataToVerify, date, undefined, config);
         return true;
-      } catch (e) {
+      } catch {
         return false;
       }
     });
@@ -186,9 +186,9 @@ class Subkey {
   ) {
     const dataToSign = { key: primaryKey, bind: this.keyPacket };
     const subkey = new Subkey(this.keyPacket, this.mainKey);
-    subkey.revocationSignatures.push(await helper.createSignaturePacket(dataToSign, null, primaryKey, {
+    subkey.revocationSignatures.push(await helper.createSignaturePacket(dataToSign, [], primaryKey, {
       signatureType: enums.signature.subkeyRevocation,
-      reasonForRevocationFlag: enums.write(enums.reasonForRevocation, reasonForRevocationFlag),
+      reasonForRevocationFlag: assertEnum(enums.reasonForRevocation, reasonForRevocationFlag),
       reasonForRevocationString
     }, date, undefined, undefined, false, config));
     await subkey.update(this);

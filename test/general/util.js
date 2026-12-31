@@ -1,8 +1,7 @@
-const { expect } = require('chai');
-const util = require('../../src/util');
+import { expect } from 'chai';
+import * as util from '../../src/util.ts';
 
-
-module.exports = () => describe('Util unit tests', function() {
+export default () => describe('Util unit tests', function() {
 
   describe('isString', function() {
     it('should return true for type "string"', function() {
@@ -24,8 +23,7 @@ module.exports = () => describe('Util unit tests', function() {
       expect(util.isString(data)).to.be.true;
     });
     it('should return false for undefined', function() {
-      let data;
-      expect(util.isString(data)).to.be.false;
+      expect(util.isString(undefined)).to.be.false;
     });
     it('should return false for Object', function() {
       const data = {};
@@ -39,7 +37,7 @@ module.exports = () => describe('Util unit tests', function() {
       expect(util.isArray(data)).to.be.true;
     });
     it('should return true for type Array', function() {
-      const data = Array(); // eslint-disable-line no-array-constructor
+      const data = Array(); // eslint-disable-line @typescript-eslint/no-array-constructor
       expect(util.isArray(data)).to.be.true;
     });
     it('should return true for inherited type of Array', function() {
@@ -49,8 +47,7 @@ module.exports = () => describe('Util unit tests', function() {
       expect(util.isArray(data)).to.be.true;
     });
     it('should return false for undefined', function() {
-      let data;
-      expect(util.isArray(data)).to.be.false;
+      expect(util.isArray(undefined)).to.be.false;
     });
     it('should return false for Object', function() {
       const data = {};
@@ -70,8 +67,7 @@ module.exports = () => describe('Util unit tests', function() {
       expect(util.isUint8Array(data)).to.be.true;
     });
     it('should return false for undefined', function() {
-      let data;
-      expect(util.isUint8Array(data)).to.be.false;
+      expect(util.isUint8Array(undefined)).to.be.false;
     });
     it('should return false for Object', function() {
       const data = {};
@@ -109,20 +105,40 @@ module.exports = () => describe('Util unit tests', function() {
       const data = 'test@example.com';
       expect(util.isEmailAddress(data)).to.be.true;
     });
-    it('should return true for valid email address', function() {
+    it('should return true for valid email address (internationalized domain name)', function() {
       const data = 'test@xn--wgv.xn--q9jyb4c';
       expect(util.isEmailAddress(data)).to.be.true;
     });
-    it('should return false for invalid email address', function() {
+    it('should return true for valid email address (trailing numbers in domain)', function() {
+      const data = 'test1@com.com09';
+      expect(util.isEmailAddress(data)).to.be.true;
+    });
+    it('should return true for valid email address (no . in domain part)', function() {
+      const data = 'test@localhost';
+      expect(util.isEmailAddress(data)).to.be.true;
+    });
+    it('should return true for valid email address (unicode chars)', function() {
+      const data = '🙂@localhost';
+      expect(util.isEmailAddress(data)).to.be.true;
+    });
+    it('should return false for invalid email address (full userID)', function() {
       const data = 'Test User <test@example.com>';
       expect(util.isEmailAddress(data)).to.be.false;
     });
-    it('should return false for invalid email address', function() {
-      const data = 'test@examplecom';
+    it('should return false for invalid email address (missing @)', function() {
+      const data = 'testexamplecom';
       expect(util.isEmailAddress(data)).to.be.false;
     });
-    it('should return false for invalid email address', function() {
-      const data = 'testexamplecom';
+    it('should return false for invalid email address (invisible unicode control char)', function() {
+      const data = 'test\u{feff}ctrl@email.it';
+      expect(util.isEmailAddress(data)).to.be.false;
+    });
+    it('should return false for invalid email address (trailing punctuation)', function() {
+      const data = 'test@localhost.';
+      expect(util.isEmailAddress(data)).to.be.false;
+    });
+    it('should return false for invalid email address (including whitespace)', function() {
+      const data = 'test space@email.it';
       expect(util.isEmailAddress(data)).to.be.false;
     });
     it('should return false for empty string', function() {
@@ -130,12 +146,35 @@ module.exports = () => describe('Util unit tests', function() {
       expect(util.isEmailAddress(data)).to.be.false;
     });
     it('should return false for undefined', function() {
-      let data;
-      expect(util.isEmailAddress(data)).to.be.false;
+      expect(util.isEmailAddress(undefined)).to.be.false;
     });
     it('should return false for Object', function() {
       const data = {};
       expect(util.isEmailAddress(data)).to.be.false;
+    });
+  });
+
+  describe('constant time uint8array equality', function() {
+    it('timingSafeEqualsUint8Array should return true for equal arrays', function () {
+      const a = new Uint8Array([1, 2, 3, 4, 5]);
+      const b = new Uint8Array([1, 2, 3, 4, 5]);
+      expect(util.timingSafeEqualsUint8Array(a, b)).to.be.true;
+    });
+
+    it('timingSafeEqualsUint8Array should return true for empty arrays', function () {
+      expect(util.timingSafeEqualsUint8Array(new Uint8Array(), new Uint8Array())).to.be.true;
+    });
+
+    it('timingSafeEqualsUint8Array should return false when a byte differs', function () {
+      const a = new Uint8Array([1, 2, 3, 4, 5]);
+      const b = new Uint8Array([1, 2, 3, 4, 6]);
+      expect(util.timingSafeEqualsUint8Array(a, b)).to.be.false;
+    });
+
+    it('timingSafeEqualsUint8Array should throw for arrays of different length', function () {
+      const a = new Uint8Array([1, 2, 3]);
+      const b = new Uint8Array([1, 2, 3, 4]);
+      expect(() => util.timingSafeEqualsUint8Array(a, b)).to.throw(/Equal input arrays expected/);
     });
   });
 

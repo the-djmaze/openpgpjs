@@ -1,3 +1,5 @@
+/** @access public */
+
 // GPG4Browsers - An OpenPGP implementation in javascript
 // Copyright (C) 2011 Recurity Labs GmbH
 //
@@ -15,15 +17,15 @@
 // License along with this library; if not, write to the Free Software
 // Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301  USA
 
-import * as stream from '@openpgp/web-stream-tools';
-import { armor, unarmor } from './encoding/armor';
-import KeyID from './type/keyid';
-import defaultConfig from './config';
-import crypto from './crypto';
-import enums from './enums';
-import util from './util';
-import { Signature } from './signature';
-import { getPreferredHashAlgo, getPreferredAlgo, isAEADSupported, createSignaturePacket } from './key';
+import { isArrayStream, cancel as streamCancel, readToEnd as streamReadToEnd, fromAsync as streamFromAsync, transformPair as streamTransformPair, getWriter as streamGetWriter, getReader as streamGetReader } from '@openpgp/web-stream-tools';
+import { armor, unarmor } from './encoding/armor.js';
+import { Argon2OutOfMemoryError } from './type/s2k/index.js';
+import defaultConfig from './config.ts';
+import { generateSessionKey } from './crypto/index.js';
+import enums, { assertEnum } from './enums.ts';
+import * as util from './util.ts';
+import { Signature } from './signature.js';
+import { getPreferredCipherSuite, createSignaturePacket } from './key/index.js';
 import {
   PacketList,
   LiteralDataPacket,
@@ -35,7 +37,8 @@ import {
   SymEncryptedSessionKeyPacket,
   OnePassSignaturePacket,
   SignaturePacket
-} from './packet';
+} from './packet/index.js';
+import { MessageGrammarValidator } from './packet/grammar.ts';
 
 // A Message can contain the following packets
 const allowedMessagePackets = /*#__PURE__*/ util.constructAllowedPackets([
@@ -107,8 +110,6 @@ export class Message {
    * @async
    */
   async decrypt(decryptionKeys, passwords, sessionKeys, date = new Date(), config = defaultConfig) {
-    const sessionKeyObjects = sessionKeys || await this.decryptSessionKeys(decryptionKeys, passwords, date, config);
-
     const symEncryptedPacketlist = this.packets.filterByTag(
       enums.packet.symmetricallyEncryptedData,
       enums.packet.symEncryptedIntegrityProtectedData,
@@ -120,22 +121,26 @@ export class Message {
     }
 
     const symEncryptedPacket = symEncryptedPacketlist[0];
+    const expectedSymmetricAlgorithm = symEncryptedPacket.cipherAlgorithm;
+
+    const sessionKeyObjects = sessionKeys || await this.decryptSessionKeys(decryptionKeys, passwords, expectedSymmetricAlgorithm, date, config);
+
     let exception = null;
     const decryptedPromise = Promise.all(sessionKeyObjects.map(async ({ algorithm: algorithmName, data }) => {
-      if (!util.isUint8Array(data) || !util.isString(algorithmName)) {
+      if (!util.isUint8Array(data) || (!symEncryptedPacket.cipherAlgorithm && !util.isString(algorithmName))) {
         throw new Error('Invalid session key for decryption.');
       }
 
       try {
-        const algo = enums.write(enums.symmetric, algorithmName);
+        const algo = symEncryptedPacket.cipherAlgorithm || enums.write(enums.symmetric, algorithmName);
         await symEncryptedPacket.decrypt(algo, data, config);
       } catch (e) {
-        console.error(e);
+        util.printDebugError(e);
         exception = e;
       }
     }));
     // We don't await stream.cancel here because it only returns when the other copy is canceled too.
-    stream.cancel(symEncryptedPacket.encrypted); // Don't keep copy of encrypted data in memory.
+    streamCancel(symEncryptedPacket.encrypted); // Don't keep copy of encrypted data in memory.
     symEncryptedPacket.encrypted = null;
     await decryptedPromise;
 
@@ -153,6 +158,7 @@ export class Message {
    * Decrypt encrypted session keys either with private keys or passwords.
    * @param {Array<PrivateKey>} [decryptionKeys] - Private keys with decrypted secret data
    * @param {Array<String>} [passwords] - Passwords used to decrypt
+   * @param {enums.symmetric} [expectedSymmetricAlgorithm] - The symmetric algorithm the SEIPDv2 / AEAD packet is encrypted with (if applicable)
    * @param {Date} [date] - Use the given date for key verification, instead of current time
    * @param {Object} [config] - Full configuration, defaults to openpgp.config
    * @returns {Promise<Array<{
@@ -161,7 +167,7 @@ export class Message {
    * }>>} array of object with potential sessionKey, algorithm pairs
    * @async
    */
-  async decryptSessionKeys(decryptionKeys, passwords, date = new Date(), config = defaultConfig) {
+  async decryptSessionKeys(decryptionKeys, passwords, expectedSymmetricAlgorithm, date = new Date(), config = defaultConfig) {
     let decryptedSessionKeyPackets = [];
 
     let exception;
@@ -179,10 +185,13 @@ export class Message {
         }
         await Promise.all(packets.map(async function(skeskPacket) {
           try {
-            await skeskPacket.decrypt(password);
+            await skeskPacket.decrypt(password, config);
             decryptedSessionKeyPackets.push(skeskPacket);
           } catch (err) {
-            console.error(err);
+            util.printDebugError(err);
+            if (err instanceof Argon2OutOfMemoryError) {
+              exception = err;
+            }
           }
         }));
       }));
@@ -193,6 +202,15 @@ export class Message {
       }
       await Promise.all(pkeskPackets.map(async function(pkeskPacket) {
         await Promise.all(decryptionKeys.map(async function(decryptionKey) {
+          let decryptionKeyPackets;
+          try {
+            // do not check key expiration to allow decryption of old messages
+            decryptionKeyPackets = (await decryptionKey.getDecryptionKeys(pkeskPacket.publicKeyID, null, undefined, config)).map(key => key.keyPacket);
+          } catch (err) {
+            exception = err;
+            return;
+          }
+
           let algos = [
             enums.symmetric.aes256, // Old OpenPGP.js default fallback
             enums.symmetric.aes128, // RFC4880bis fallback
@@ -200,18 +218,13 @@ export class Message {
             enums.symmetric.cast5 // Golang OpenPGP fallback
           ];
           try {
-            const primaryUser = await decryptionKey.getPrimaryUser(date, undefined, config); // TODO: Pass userID from somewhere.
-            if (primaryUser.selfCertification.preferredSymmetricAlgorithms) {
-              algos = algos.concat(primaryUser.selfCertification.preferredSymmetricAlgorithms);
+            const selfCertification = await decryptionKey.getPrimarySelfSignature(date, undefined, config); // TODO: Pass userID from somewhere.
+            if (selfCertification.preferredSymmetricAlgorithms) {
+              algos = algos.concat(selfCertification.preferredSymmetricAlgorithms);
             }
-          } catch (e) {}
+          } catch {}
 
-          // do not check key expiration to allow decryption of old messages
-          const decryptionKeyPackets = (await decryptionKey.getDecryptionKeys(pkeskPacket.publicKeyID, null, undefined, config)).map(key => key.keyPacket);
           await Promise.all(decryptionKeyPackets.map(async function(decryptionKeyPacket) {
-            if (!decryptionKeyPacket || decryptionKeyPacket.isDummy()) {
-              return;
-            }
             if (!decryptionKeyPacket.isDecrypted()) {
               throw new Error('Decryption key is not decrypted.');
             }
@@ -236,19 +249,23 @@ export class Message {
               // NB: as a result, if the data is encrypted with a non-suported cipher, decryption will always fail.
 
               const serialisedPKESK = pkeskPacket.write(); // make copies to be able to decrypt the PKESK packet multiple times
-              await Promise.all(Array.from(config.constantTimePKCS1DecryptionSupportedSymmetricAlgorithms).map(async sessionKeyAlgorithm => {
+              await Promise.all((
+                expectedSymmetricAlgorithm ?
+                  [expectedSymmetricAlgorithm] :
+                  Array.from(config.constantTimePKCS1DecryptionSupportedSymmetricAlgorithms)
+              ).map(async sessionKeyAlgorithm => {
                 const pkeskPacketCopy = new PublicKeyEncryptedSessionKeyPacket();
                 pkeskPacketCopy.read(serialisedPKESK);
                 const randomSessionKey = {
                   sessionKeyAlgorithm,
-                  sessionKey: crypto.generateSessionKey(sessionKeyAlgorithm)
+                  sessionKey: generateSessionKey(sessionKeyAlgorithm)
                 };
                 try {
                   await pkeskPacketCopy.decrypt(decryptionKeyPacket, randomSessionKey);
                   decryptedSessionKeyPackets.push(pkeskPacketCopy);
                 } catch (err) {
                   // `decrypt` can still throw some non-security-sensitive errors
-                  console.error(err);
+                  util.printDebugError(err);
                   exception = err;
                 }
               }));
@@ -256,18 +273,19 @@ export class Message {
             } else {
               try {
                 await pkeskPacket.decrypt(decryptionKeyPacket);
-                if (!algos.includes(enums.write(enums.symmetric, pkeskPacket.sessionKeyAlgorithm))) {
+                const symmetricAlgorithm = expectedSymmetricAlgorithm || pkeskPacket.sessionKeyAlgorithm;
+                if (symmetricAlgorithm && !algos.includes(assertEnum(enums.symmetric, symmetricAlgorithm))) {
                   throw new Error('A non-preferred symmetric algorithm was used.');
                 }
                 decryptedSessionKeyPackets.push(pkeskPacket);
               } catch (err) {
-                console.error(err);
+                util.printDebugError(err);
                 exception = err;
               }
             }
           }));
         }));
-        stream.cancel(pkeskPacket.encrypted); // Don't keep copy of encrypted data in memory.
+        streamCancel(pkeskPacket.encrypted); // Don't keep copy of encrypted data in memory.
         pkeskPacket.encrypted = null;
       }));
     } else {
@@ -290,7 +308,7 @@ export class Message {
 
       return decryptedSessionKeyPackets.map(packet => ({
         data: packet.sessionKey,
-        algorithm: enums.read(enums.symmetric, packet.sessionKeyAlgorithm)
+        algorithm: packet.sessionKeyAlgorithm && enums.read(enums.symmetric, packet.sessionKeyAlgorithm)
       }));
     }
     throw exception || new Error('Session key decryption failed.');
@@ -339,23 +357,22 @@ export class Message {
    * @async
    */
   static async generateSessionKey(encryptionKeys = [], date = new Date(), userIDs = [], config = defaultConfig) {
-    const algo = await getPreferredAlgo('symmetric', encryptionKeys, date, userIDs, config);
-    const algorithmName = enums.read(enums.symmetric, algo);
-    const aeadAlgorithmName = config.aeadProtect && await isAEADSupported(encryptionKeys, date, userIDs, config) ?
-      enums.read(enums.aead, await getPreferredAlgo('aead', encryptionKeys, date, userIDs, config)) :
-      undefined;
+    const { symmetricAlgo, aeadAlgo } = await getPreferredCipherSuite(encryptionKeys, date, userIDs, config);
+    const symmetricAlgoName = enums.read(enums.symmetric, symmetricAlgo);
+    const aeadAlgoName = aeadAlgo ? enums.read(enums.aead, aeadAlgo) : undefined;
 
     await Promise.all(encryptionKeys.map(key => key.getEncryptionKey()
       .catch(() => null) // ignore key strength requirements
       .then(maybeKey => {
-        if (maybeKey && (maybeKey.keyPacket.algorithm === enums.publicKey.x25519) && !util.isAES(algo)) {
-          throw new Error('Could not generate a session key compatible with the given `encryptionKeys`: X22519 keys can only be used to encrypt AES session keys; change `config.preferredSymmetricAlgorithm` accordingly.');
+        if (maybeKey && (maybeKey.keyPacket.algorithm === enums.publicKey.x25519 || maybeKey.keyPacket.algorithm === enums.publicKey.x448) &&
+          !aeadAlgoName && !util.isAES(symmetricAlgo)) { // if AEAD is defined, then PKESK v6 are used, and the algo info is encrypted
+          throw new Error('Could not generate a session key compatible with the given `encryptionKeys`: X22519 and X448 keys can only be used to encrypt AES session keys; change `config.preferredSymmetricAlgorithm` accordingly.');
         }
       })
     ));
 
-    const sessionKeyData = crypto.generateSessionKey(algo);
-    return { data: sessionKeyData, algorithm: algorithmName, aeadAlgorithm: aeadAlgorithmName };
+    const sessionKeyData = generateSessionKey(symmetricAlgo);
+    return { data: sessionKeyData, algorithm: symmetricAlgoName, aeadAlgorithm: aeadAlgoName };
   }
 
   /**
@@ -388,13 +405,10 @@ export class Message {
 
     const msg = await Message.encryptSessionKey(sessionKeyData, algorithmName, aeadAlgorithmName, encryptionKeys, passwords, wildcard, encryptionKeyIDs, date, userIDs, config);
 
-    let symEncryptedPacket;
-    if (aeadAlgorithmName) {
-      symEncryptedPacket = new AEADEncryptedDataPacket();
-      symEncryptedPacket.aeadAlgorithm = enums.write(enums.aead, aeadAlgorithmName);
-    } else {
-      symEncryptedPacket = new SymEncryptedIntegrityProtectedDataPacket();
-    }
+    const symEncryptedPacket = SymEncryptedIntegrityProtectedDataPacket.fromObject({
+      version: aeadAlgorithmName ? 2 : 1,
+      aeadAlgorithm: aeadAlgorithmName ? enums.write(enums.aead, aeadAlgorithmName) : null
+    });
     symEncryptedPacket.packets = this.packets;
 
     const algorithm = enums.write(enums.symmetric, algorithmName);
@@ -422,17 +436,21 @@ export class Message {
    */
   static async encryptSessionKey(sessionKey, algorithmName, aeadAlgorithmName, encryptionKeys, passwords, wildcard = false, encryptionKeyIDs = [], date = new Date(), userIDs = [], config = defaultConfig) {
     const packetlist = new PacketList();
-    const algorithm = enums.write(enums.symmetric, algorithmName);
+    const symmetricAlgorithm = enums.write(enums.symmetric, algorithmName);
     const aeadAlgorithm = aeadAlgorithmName && enums.write(enums.aead, aeadAlgorithmName);
 
     if (encryptionKeys) {
       const results = await Promise.all(encryptionKeys.map(async function(primaryKey, i) {
         const encryptionKey = await primaryKey.getEncryptionKey(encryptionKeyIDs[i], date, userIDs, config);
-        const pkESKeyPacket = new PublicKeyEncryptedSessionKeyPacket();
-        pkESKeyPacket.publicKeyID = wildcard ? KeyID.wildcard() : encryptionKey.getKeyID();
-        pkESKeyPacket.publicKeyAlgorithm = encryptionKey.keyPacket.algorithm;
-        pkESKeyPacket.sessionKey = sessionKey;
-        pkESKeyPacket.sessionKeyAlgorithm = algorithm;
+
+        const pkESKeyPacket = PublicKeyEncryptedSessionKeyPacket.fromObject({
+          version: aeadAlgorithm ? 6 : 3,
+          encryptionKeyPacket: encryptionKey.keyPacket,
+          anonymousRecipient: wildcard,
+          sessionKey,
+          sessionKeyAlgorithm: symmetricAlgorithm
+        });
+
         await pkESKeyPacket.encrypt(encryptionKey.keyPacket);
         delete pkESKeyPacket.sessionKey; // delete plaintext session key after encryption
         return pkESKeyPacket;
@@ -442,9 +460,9 @@ export class Message {
     if (passwords) {
       const testDecrypt = async function(keyPacket, password) {
         try {
-          await keyPacket.decrypt(password);
+          await keyPacket.decrypt(password, config);
           return 1;
-        } catch (e) {
+        } catch {
           return 0;
         }
       };
@@ -471,7 +489,7 @@ export class Message {
         return symEncryptedSessionKeyPacket;
       };
 
-      const results = await Promise.all(passwords.map(pwd => encryptPassword(sessionKey, algorithm, aeadAlgorithm, pwd)));
+      const results = await Promise.all(passwords.map(pwd => encryptPassword(sessionKey, symmetricAlgorithm, aeadAlgorithm, pwd)));
       packetlist.push(...results);
     }
 
@@ -481,16 +499,18 @@ export class Message {
   /**
    * Sign the message (the literal data packet of the message)
    * @param {Array<PrivateKey>} signingKeys - private keys with decrypted secret key data for signing
+   * @param {Array<Key>} recipientKeys - recipient keys to get the signing preferences from
    * @param {Signature} [signature] - Any existing detached signature to add to the message
    * @param {Array<module:type/keyid~KeyID>} [signingKeyIDs] - Array of key IDs to use for signing. Each signingKeyIDs[i] corresponds to signingKeys[i]
    * @param {Date} [date] - Override the creation time of the signature
-   * @param {Array} [userIDs] - User IDs to sign with, e.g. [{ name:'Steve Sender', email:'steve@openpgp.org' }]
+   * @param {Array<UserID>} [signingUserIDs] - User IDs to sign with, e.g. [{ name:'Steve Sender', email:'steve@openpgp.org' }]
+   * @param {Array<UserID>} [recipientUserIDs] - User IDs associated with `recipientKeys` to get the signing preferences from
    * @param {Array} [notations] - Notation Data to add to the signatures, e.g. [{ name: 'test@example.org', value: new TextEncoder().encode('test'), humanReadable: true, critical: false }]
    * @param {Object} [config] - Full configuration, defaults to openpgp.config
    * @returns {Promise<Message>} New message with signed content.
    * @async
    */
-  async sign(signingKeys = [], signature = null, signingKeyIDs = [], date = new Date(), userIDs = [], notations = [], config = defaultConfig) {
+  async sign(signingKeys = [], recipientKeys = [], signature = null, signingKeyIDs = [], date = new Date(), signingUserIDs = [], recipientUserIDs = [], notations = [], config = defaultConfig) {
     const packetlist = new PacketList();
 
     const literalDataPacket = this.packets.findPacket(enums.packet.literalData);
@@ -498,49 +518,14 @@ export class Message {
       throw new Error('No literal data packet to sign.');
     }
 
-    let i;
-    let existingSigPacketlist;
-    // If data packet was created from Uint8Array, use binary, otherwise use text
-    const signatureType = literalDataPacket.text === null ?
-      enums.signature.binary : enums.signature.text;
+    const signaturePackets = await createSignaturePackets(literalDataPacket, signingKeys, recipientKeys, signature, signingKeyIDs, date, signingUserIDs, recipientUserIDs, notations, false, config); // this returns the existing signature packets as well
+    const onePassSignaturePackets = signaturePackets.map(
+      (signaturePacket, i) => OnePassSignaturePacket.fromSignaturePacket(signaturePacket, i === 0))
+      .reverse(); // innermost OPS refers to the first signature packet
 
-    if (signature) {
-      existingSigPacketlist = signature.packets.filterByTag(enums.packet.signature);
-      for (i = existingSigPacketlist.length - 1; i >= 0; i--) {
-        const signaturePacket = existingSigPacketlist[i];
-        const onePassSig = new OnePassSignaturePacket();
-        onePassSig.signatureType = signaturePacket.signatureType;
-        onePassSig.hashAlgorithm = signaturePacket.hashAlgorithm;
-        onePassSig.publicKeyAlgorithm = signaturePacket.publicKeyAlgorithm;
-        onePassSig.issuerKeyID = signaturePacket.issuerKeyID;
-        if (!signingKeys.length && i === 0) {
-          onePassSig.flags = 1;
-        }
-        packetlist.push(onePassSig);
-      }
-    }
-
-    await Promise.all(Array.from(signingKeys).reverse().map(async function (primaryKey, i) {
-      if (!primaryKey.isPrivate()) {
-        throw new Error('Need private key for signing');
-      }
-      const signingKeyID = signingKeyIDs[signingKeys.length - 1 - i];
-      const signingKey = await primaryKey.getSigningKey(signingKeyID, date, userIDs, config);
-      const onePassSig = new OnePassSignaturePacket();
-      onePassSig.signatureType = signatureType;
-      onePassSig.hashAlgorithm = await getPreferredHashAlgo(primaryKey, signingKey.keyPacket, date, userIDs, config);
-      onePassSig.publicKeyAlgorithm = signingKey.keyPacket.algorithm;
-      onePassSig.issuerKeyID = signingKey.getKeyID();
-      if (i === signingKeys.length - 1) {
-        onePassSig.flags = 1;
-      }
-      return onePassSig;
-    })).then(onePassSignatureList => {
-      onePassSignatureList.forEach(onePassSig => packetlist.push(onePassSig));
-    });
-
+    packetlist.push(...onePassSignaturePackets);
     packetlist.push(literalDataPacket);
-    packetlist.push(...(await createSignaturePackets(literalDataPacket, signingKeys, signature, signingKeyIDs, date, userIDs, notations, false, config)));
+    packetlist.push(...signaturePackets);
 
     return new Message(packetlist);
   }
@@ -569,21 +554,23 @@ export class Message {
   /**
    * Create a detached signature for the message (the literal data packet of the message)
    * @param {Array<PrivateKey>} signingKeys - private keys with decrypted secret key data for signing
+   * @param {Array<Key>} recipientKeys - recipient keys to get the signing preferences from
    * @param {Signature} [signature] - Any existing detached signature
    * @param {Array<module:type/keyid~KeyID>} [signingKeyIDs] - Array of key IDs to use for signing. Each signingKeyIDs[i] corresponds to signingKeys[i]
    * @param {Date} [date] - Override the creation time of the signature
-   * @param {Array} [userIDs] - User IDs to sign with, e.g. [{ name:'Steve Sender', email:'steve@openpgp.org' }]
+   * @param {Array<UserID>} [signingUserIDs] - User IDs to sign with, e.g. [{ name:'Steve Sender', email:'steve@openpgp.org' }]
+   * @param {Array<UserID>} [recipientUserIDs] - User IDs associated with `recipientKeys` to get the signing preferences from
    * @param {Array} [notations] - Notation Data to add to the signatures, e.g. [{ name: 'test@example.org', value: new TextEncoder().encode('test'), humanReadable: true, critical: false }]
    * @param {Object} [config] - Full configuration, defaults to openpgp.config
    * @returns {Promise<Signature>} New detached signature of message content.
    * @async
    */
-  async signDetached(signingKeys = [], signature = null, signingKeyIDs = [], date = new Date(), userIDs = [], notations = [], config = defaultConfig) {
+  async signDetached(signingKeys = [], recipientKeys = [], signature = null, signingKeyIDs = [], date = new Date(), signingUserIDs = [], recipientUserIDs = [], notations = [], config = defaultConfig) {
     const literalDataPacket = this.packets.findPacket(enums.packet.literalData);
     if (!literalDataPacket) {
       throw new Error('No literal data packet to sign.');
     }
-    return new Signature(await createSignaturePackets(literalDataPacket, signingKeys, signature, signingKeyIDs, date, userIDs, notations, true, config));
+    return new Signature(await createSignaturePackets(literalDataPacket, signingKeys, recipientKeys, signature, signingKeyIDs, date, signingUserIDs, recipientUserIDs, notations, true, config));
   }
 
   /**
@@ -604,24 +591,25 @@ export class Message {
     if (literalDataList.length !== 1) {
       throw new Error('Can only verify message with one literal data packet.');
     }
-    if (stream.isArrayStream(msg.packets.stream)) {
-      msg.packets.push(...await stream.readToEnd(msg.packets.stream, _ => _ || []));
+    let packets = msg.packets;
+    if (isArrayStream(packets.stream)) {
+      packets = packets.concat(await streamReadToEnd(packets.stream, _ => _ || []));
     }
-    const onePassSigList = msg.packets.filterByTag(enums.packet.onePassSignature).reverse();
-    const signatureList = msg.packets.filterByTag(enums.packet.signature);
-    if (onePassSigList.length && !signatureList.length && util.isStream(msg.packets.stream) && !stream.isArrayStream(msg.packets.stream)) {
+    const onePassSigList = packets.filterByTag(enums.packet.onePassSignature).reverse();
+    const signatureList = packets.filterByTag(enums.packet.signature);
+    if (onePassSigList.length && !signatureList.length && util.isStream(packets.stream) && !isArrayStream(packets.stream)) {
       await Promise.all(onePassSigList.map(async onePassSig => {
         onePassSig.correspondingSig = new Promise((resolve, reject) => {
           onePassSig.correspondingSigResolve = resolve;
           onePassSig.correspondingSigReject = reject;
         });
-        onePassSig.signatureData = stream.fromAsync(async () => (await onePassSig.correspondingSig).signatureData);
-        onePassSig.hashed = stream.readToEnd(await onePassSig.hash(onePassSig.signatureType, literalDataList[0], undefined, false));
+        onePassSig.signatureData = streamFromAsync(async () => (await onePassSig.correspondingSig).signatureData);
+        onePassSig.hashed = streamReadToEnd(await onePassSig.hash(onePassSig.signatureType, literalDataList[0], undefined, false));
         onePassSig.hashed.catch(() => {});
       }));
-      msg.packets.stream = stream.transformPair(msg.packets.stream, async (readable, writable) => {
-        const reader = stream.getReader(readable);
-        const writer = stream.getWriter(writable);
+      packets.stream = streamTransformPair(packets.stream, async (readable, writable) => {
+        const reader = streamGetReader(readable);
+        const writer = streamGetWriter(writable);
         try {
           for (let i = 0; i < onePassSigList.length; i++) {
             const { value: signature } = await reader.read();
@@ -644,8 +632,8 @@ export class Message {
 
   /**
    * Verify detached message signature
-   * @param {Array<PublicKey>} verificationKeys - Array of public keys to verify signatures
    * @param {Signature} signature
+   * @param {Array<PublicKey>} verificationKeys - Array of public keys to verify signatures
    * @param {Date} date - Verify the signature against the given date, i.e. check signature creation time < date < expiration time
    * @param {Object} [config] - Full configuration, defaults to openpgp.config
    * @returns {Promise<Array<{
@@ -653,9 +641,10 @@ export class Message {
    *   signature: Promise<Signature>,
    *   verified: Promise<true>
    * }>>} List of signer's keyID and validity of signature.
-   * @async
+   * @async needed to avoid breaking change until next major release
    */
-  verifyDetached(signature, verificationKeys, date = new Date(), config = defaultConfig) {
+  // eslint-disable-next-line @typescript-eslint/require-await
+  async verifyDetached(signature, verificationKeys, date = new Date(), config = defaultConfig) {
     const msg = this.unwrapCompressed();
     const literalDataList = msg.packets.filterByTag(enums.packet.literalData);
     if (literalDataList.length !== 1) {
@@ -704,7 +693,13 @@ export class Message {
    * @returns {ReadableStream<String>} ASCII armor.
    */
   armor(config = defaultConfig) {
-    return armor(enums.armor.message, this.write(), null, null, null, config);
+    const trailingPacket = this.packets[this.packets.length - 1];
+    // An ASCII-armored Encrypted Message packet sequence that ends in an v2 SEIPD packet MUST NOT contain a CRC24 footer.
+    // An ASCII-armored sequence of Signature packets that only includes v6 Signature packets MUST NOT contain a CRC24 footer.
+    const emitChecksum = trailingPacket.constructor.tag === SymEncryptedIntegrityProtectedDataPacket.tag ?
+      trailingPacket.version !== 2 :
+      this.packets.some(packet => packet.constructor.tag === SignaturePacket.tag && packet.version !== 6);
+    return armor(enums.armor.message, this.write(), null, null, null, emitChecksum, config);
   }
 }
 
@@ -712,10 +707,12 @@ export class Message {
  * Create signature packets for the message
  * @param {LiteralDataPacket} literalDataPacket - the literal data packet to sign
  * @param {Array<PrivateKey>} [signingKeys] - private keys with decrypted secret key data for signing
+ * @param {Array<Key>} [recipientKeys] - recipient keys to get the signing preferences from
  * @param {Signature} [signature] - Any existing detached signature to append
  * @param {Array<module:type/keyid~KeyID>} [signingKeyIDs] - Array of key IDs to use for signing. Each signingKeyIDs[i] corresponds to signingKeys[i]
  * @param {Date} [date] - Override the creationtime of the signature
- * @param {Array} [userIDs] - User IDs to sign with, e.g. [{ name:'Steve Sender', email:'steve@openpgp.org' }]
+ * @param {Array<UserID>} [signingUserIDs] - User IDs to sign to, e.g. [{ name:'Steve Sender', email:'steve@openpgp.org' }]
+ * @param {Array<UserID>} [recipientUserIDs] - User IDs associated with `recipientKeys` to get the signing preferences from
  * @param {Array} [notations] - Notation Data to add to the signatures, e.g. [{ name: 'test@example.org', value: new TextEncoder().encode('test'), humanReadable: true, critical: false }]
  * @param {Boolean} [detached] - Whether to create detached signature packets
  * @param {Object} [config] - Full configuration, defaults to openpgp.config
@@ -723,7 +720,7 @@ export class Message {
  * @async
  * @private
  */
-export async function createSignaturePackets(literalDataPacket, signingKeys, signature = null, signingKeyIDs = [], date = new Date(), userIDs = [], notations = [], detached = false, config = defaultConfig) {
+export async function createSignaturePackets(literalDataPacket, signingKeys, recipientKeys = [], signature = null, signingKeyIDs = [], date = new Date(), signingUserIDs = [], recipientUserIDs = [], notations = [], detached = false, config = defaultConfig) {
   const packetlist = new PacketList();
 
   // If data packet was created from Uint8Array, use binary, otherwise use text
@@ -731,12 +728,12 @@ export async function createSignaturePackets(literalDataPacket, signingKeys, sig
     enums.signature.binary : enums.signature.text;
 
   await Promise.all(signingKeys.map(async (primaryKey, i) => {
-    const userID = userIDs[i];
+    const signingUserID = signingUserIDs[i];
     if (!primaryKey.isPrivate()) {
       throw new Error('Need private key for signing');
     }
-    const signingKey = await primaryKey.getSigningKey(signingKeyIDs[i], date, userID, config);
-    return createSignaturePacket(literalDataPacket, primaryKey, signingKey.keyPacket, { signatureType }, date, userID, notations, detached, config);
+    const signingKey = await primaryKey.getSigningKey(signingKeyIDs[i], date, signingUserID, config);
+    return createSignaturePacket(literalDataPacket, recipientKeys.length ? recipientKeys : [primaryKey], signingKey.keyPacket, { signatureType }, date, recipientUserIDs, notations, detached, config);
   })).then(signatureList => {
     packetlist.push(...signatureList);
   });
@@ -756,15 +753,15 @@ export async function createSignaturePackets(literalDataPacket, signingKeys, sig
  * @param {Date} [date] - Check signature validity with respect to the given date
  * @param {Boolean} [detached] - Whether to verify detached signature packets
  * @param {Object} [config] - Full configuration, defaults to openpgp.config
- * @returns {Promise<{
+ * @returns {{
  *   keyID: module:type/keyid~KeyID,
  *   signature: Promise<Signature>,
  *   verified: Promise<true>
- * }>} signer's keyID and validity of signature
+ * }} signer's keyID and validity of signature
  * @async
  * @private
  */
-async function createVerificationObject(signature, literalDataList, verificationKeys, date = new Date(), detached = false, config = defaultConfig) {
+function createVerificationObject(signature, literalDataList, verificationKeys, date = new Date(), detached = false, config = defaultConfig) {
   let primaryKey;
   let unverifiedSigningKey;
 
@@ -795,14 +792,14 @@ async function createVerificationObject(signature, literalDataList, verification
       // We pass the signature creation time to check whether the key was expired at the time of signing.
       // We check this after signature verification because for streamed one-pass signatures, the creation time is not available before
       try {
-        await primaryKey.getSigningKey(unverifiedSigningKey.getKeyID(), signaturePacket.created, undefined, config);
+        await primaryKey.getVerificationKey(unverifiedSigningKey.getKeyID(), signaturePacket.created, undefined, config);
       } catch (e) {
         // If a key was reformatted then the self-signatures of the signing key might be in the future compared to the message signature,
         // making the key invalid at the time of signing.
         // However, if the key is valid at the given `date`, we still allow using it provided the relevant `config` setting is enabled.
         // Note: we do not support the edge case of a key that was reformatted and it has expired.
         if (config.allowInsecureVerificationWithReformattedKeys && e.message.match(/Signature creation time is in the future/)) {
-          await primaryKey.getSigningKey(unverifiedSigningKey.getKeyID(), date, undefined, config);
+          await primaryKey.getVerificationKey(unverifiedSigningKey.getKeyID(), date, undefined, config);
         } else {
           throw e;
         }
@@ -836,20 +833,17 @@ async function createVerificationObject(signature, literalDataList, verification
  *                    i.e. check signature creation time < date < expiration time
  * @param {Boolean} [detached] - Whether to verify detached signature packets
  * @param {Object} [config] - Full configuration, defaults to openpgp.config
- * @returns {Promise<Array<{
+ * @returns {Array<{
  *   keyID: module:type/keyid~KeyID,
  *   signature: Promise<Signature>,
  *   verified: Promise<true>
- * }>>} list of signer's keyID and validity of signatures (one entry per signature packet in input)
- * @async
+ * }>} list of signer's keyID and validity of signatures (one entry per signature packet in input)
  * @private
  */
-export async function createVerificationObjects(signatureList, literalDataList, verificationKeys, date = new Date(), detached = false, config = defaultConfig) {
-  return Promise.all(signatureList.filter(function(signature) {
-    return ['text', 'binary'].includes(enums.read(enums.signature, signature.signatureType));
-  }).map(async function(signature) {
-    return createVerificationObject(signature, literalDataList, verificationKeys, date, detached, config);
-  }));
+export function createVerificationObjects(signatureList, literalDataList, verificationKeys, date = new Date(), detached = false, config = defaultConfig) {
+  return signatureList
+    .filter(signature => ['text', 'binary'].includes(enums.read(enums.signature, signature.signatureType)))
+    .map(signature => createVerificationObject(signature, literalDataList, verificationKeys, date, detached, config));
 }
 
 /**
@@ -877,10 +871,6 @@ export async function readMessage({ armoredMessage, binaryMessage, config, ...re
   const unknownOptions = Object.keys(rest); if (unknownOptions.length > 0) throw new Error(`Unknown option: ${unknownOptions.join(', ')}`);
 
   const streamType = util.isStream(input);
-  if (streamType) {
-    await stream.loadStreamsPonyfill();
-    input = stream.toStream(input);
-  }
   if (armoredMessage) {
     const { type, data } = await unarmor(input, config);
     if (type !== enums.armor.message) {
@@ -888,7 +878,7 @@ export async function readMessage({ armoredMessage, binaryMessage, config, ...re
     }
     input = data;
   }
-  const packetlist = await PacketList.fromBinary(input, allowedMessagePackets, config);
+  const packetlist = await PacketList.fromBinary(input, allowedMessagePackets, config, new MessageGrammarValidator());
   const message = new Message(packetlist);
   message.fromStream = streamType;
   return message;
@@ -903,11 +893,12 @@ export async function readMessage({ armoredMessage, binaryMessage, config, ...re
  * @param {Date} [options.date=current date] - Date of the message, or modification date of the file
  * @param {'utf8'|'binary'|'text'|'mime'} [options.format='utf8' if text is passed, 'binary' otherwise] - Data packet type
  * @returns {Promise<Message>} New message object.
- * @async
+ * @async not necessary, but needed to align with readMessage
  * @static
  */
+// eslint-disable-next-line @typescript-eslint/require-await
 export async function createMessage({ text, binary, filename, date = new Date(), format = text !== undefined ? 'utf8' : 'binary', ...rest }) {
-  let input = text !== undefined ? text : binary;
+  const input = text !== undefined ? text : binary;
   if (input === undefined) {
     throw new Error('createMessage: must pass options object containing `text` or `binary`');
   }
@@ -920,15 +911,11 @@ export async function createMessage({ text, binary, filename, date = new Date(),
   const unknownOptions = Object.keys(rest); if (unknownOptions.length > 0) throw new Error(`Unknown option: ${unknownOptions.join(', ')}`);
 
   const streamType = util.isStream(input);
-  if (streamType) {
-    await stream.loadStreamsPonyfill();
-    input = stream.toStream(input);
-  }
   const literalDataPacket = new LiteralDataPacket(date);
   if (text !== undefined) {
-    literalDataPacket.setText(input, enums.write(enums.literal, format));
+    literalDataPacket.setText(input, enums.write(enums.literalFormat, format));
   } else {
-    literalDataPacket.setBytes(input, enums.write(enums.literal, format));
+    literalDataPacket.setBytes(input, enums.write(enums.literalFormat, format));
   }
   if (filename !== undefined) {
     literalDataPacket.setFilename(filename);

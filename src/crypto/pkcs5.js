@@ -14,15 +14,14 @@
 // You should have received a copy of the GNU Lesser General Public
 // License along with this library; if not, write to the Free Software
 // Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301  USA
-
-import util from '../util';
-
 /**
  * @fileoverview Functions to add and remove PKCS5 padding
  * @see PublicKeyEncryptedSessionKeyPacket
  * @module crypto/pkcs5
- * @private
+ * @access private
  */
+
+import { equalsUint8Array } from '../util.ts';
 
 /**
  * Add pkcs5 padding to a message
@@ -48,7 +47,7 @@ export function decode(message) {
     if (c >= 1) {
       const provided = message.subarray(len - c);
       const computed = new Uint8Array(c).fill(c);
-      if (util.equalsUint8Array(provided, computed)) {
+      if (equalsUint8Array(provided, computed)) {
         return message.subarray(0, len - c);
       }
     }

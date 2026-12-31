@@ -2,13 +2,13 @@
  * @fileoverview This module implements AES-CMAC on top of
  * native AES-CBC using either the WebCrypto API or Node.js' crypto API.
  * @module crypto/cmac
- * @private
+ * @access private
  */
 
-import { AES_CBC } from '@openpgp/asmcrypto.js/dist_es8/aes/cbc';
-import util from '../util';
+import { cbc as nobleAesCbc } from '@noble/ciphers/aes.js';
+import { cryptoProviders, double, printDebugError } from '../util.ts';
 
-const webCrypto = util.getWebCrypto();
+const webCrypto = cryptoProviders.getWebCrypto();
 
 
 /**
@@ -62,8 +62,8 @@ export default async function CMAC(key) {
   const cbc = await CBC(key);
 
   // L ← E_K(0^n); B ← 2L; P ← 4L
-  const padding = util.double(await cbc(zeroBlock));
-  const padding2 = util.double(padding);
+  const padding = double(await cbc(zeroBlock));
+  const padding2 = double(padding);
 
   return async function(data) {
     // return CBC_K(pad(M; B, P))
@@ -72,15 +72,22 @@ export default async function CMAC(key) {
 }
 
 async function CBC(key) {
-  if (util.getWebCrypto() && key.length !== 24) { // WebCrypto (no 192 bit support) see: https://www.chromium.org/blink/webcrypto/#aes-support
-    key = await webCrypto.importKey('raw', key, { name: 'AES-CBC', length: key.length * 8 }, false, ['encrypt']);
+  try {
+    const keyRef = await webCrypto.importKey('raw', key, { name: 'AES-CBC', length: key.length * 8 }, false, ['encrypt']);
     return async function(pt) {
-      const ct = await webCrypto.encrypt({ name: 'AES-CBC', iv: zeroBlock, length: blockLength * 8 }, key, pt);
+      const ct = await webCrypto.encrypt({ name: 'AES-CBC', iv: zeroBlock, length: blockLength * 8 }, keyRef, pt);
       return new Uint8Array(ct).subarray(0, ct.byteLength - blockLength);
     };
+  } catch (err) {
+    // no 192 bit support in Chromium, which throws `OperationError`, see: https://www.chromium.org/blink/webcrypto#TOC-AES-support
+    if (err.name !== 'NotSupportedError' &&
+      !(key.length === 24 && err.name === 'OperationError')) {
+      throw err;
+    }
+    printDebugError('Browser did not support operation: ' + err.message);
+    // eslint-disable-next-line @typescript-eslint/require-await
+    return async function(pt) {
+      return nobleAesCbc(key, zeroBlock, { disablePadding: true }).encrypt(pt);
+    };
   }
-  // asm.js fallback
-  return async function(pt) {
-    return AES_CBC.encrypt(pt, key, false, zeroBlock);
-  };
 }

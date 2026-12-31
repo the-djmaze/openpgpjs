@@ -1,3 +1,4 @@
+/** @access public */
 // GPG4Browsers - An OpenPGP implementation in javascript
 // Copyright (C) 2011 Recurity Labs GmbH
 //
@@ -15,25 +16,25 @@
 // License along with this library; if not, write to the Free Software
 // Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301  USA
 
-import { armor, unarmor } from '../encoding/armor';
+import { armor, unarmor } from '../encoding/armor.js';
 import {
   PacketList,
   SignaturePacket
-} from '../packet';
-import defaultConfig from '../config';
-import enums from '../enums';
-import util from '../util';
-import User from './user';
-import Subkey from './subkey';
-import * as helper from './helper';
-import { UnparseablePacket } from '../packet/packet';
+} from '../packet/index.js';
+import defaultConfig from '../config.ts';
+import enums from '../enums.ts';
+import * as util from '../util.ts';
+import User from './user.js';
+import Subkey from './subkey.js';
+import * as helper from './helper.js';
+import { UnparseablePacket } from '../packet/packet.js';
 
 // A key revocation certificate can contain the following packets
 const allowedRevocationPackets = /*#__PURE__*/ util.constructAllowedPackets([SignaturePacket]);
-const mainKeyPacketTags = new Set([enums.packet.publicKey, enums.packet.privateKey]);
+const mainKeyPacketTags = new Set([enums.packet.publicKey, enums.packet.secretKey]);
 const keyPacketTags = new Set([
-  enums.packet.publicKey, enums.packet.privateKey,
-  enums.packet.publicSubkey, enums.packet.privateSubkey
+  enums.packet.publicKey, enums.packet.secretKey,
+  enums.packet.publicSubkey, enums.packet.secretSubkey
 ]);
 
 /**
@@ -111,7 +112,7 @@ class Key {
             case enums.signature.certCasual:
             case enums.signature.certPositive:
               if (!user) {
-                console.log('Dropping certification signatures without preceding user packet');
+                util.printDebug('Dropping certification signatures without preceding user packet');
                 continue;
               }
               if (packet.issuerKeyID.equals(primaryKeyID)) {
@@ -132,7 +133,7 @@ class Key {
               break;
             case enums.signature.subkeyBinding:
               if (!subkey) {
-                console.log('Dropping subkey binding signature without preceding subkey packet');
+                util.printDebug('Dropping subkey binding signature without preceding subkey packet');
                 continue;
               }
               subkey.bindingSignatures.push(packet);
@@ -142,7 +143,7 @@ class Key {
               break;
             case enums.signature.subkeyRevocation:
               if (!subkey) {
-                console.log('Dropping subkey revocation signature without preceding subkey packet');
+                util.printDebug('Dropping subkey revocation signature without preceding subkey packet');
                 continue;
               }
               subkey.revocationSignatures.push(packet);
@@ -247,63 +248,43 @@ class Key {
   }
 
   /**
-   * Returns last created key or key by given keyID that is available for signing and verification
-   * @param  {module:type/keyid~KeyID} [keyID] - key ID of a specific key to retrieve
-   * @param  {Date} [date] - use the fiven date date to  to check key validity instead of the current date
+   * Returns the key with the given keyID that is available for verification
+   * @param  {module:type/keyid~KeyID} keyID - key ID of the key to retrieve
+   * @param  {Date} [date] - use the given date to check key validity instead of the current date
    * @param  {Object} [userID] - filter keys for the given user ID
    * @param  {Object} [config] - Full configuration, defaults to openpgp.config
-   * @returns {Promise<Key|Subkey>} signing key
-   * @throws if no valid signing key was found
+   * @returns {Promise<Key|Subkey>} verification key
+   * @throws if the key ID is missing or no valid verification key was found
    * @async
    */
-  async getSigningKey(keyID = null, date = new Date(), userID = {}, config = defaultConfig) {
-    await this.verifyPrimaryKey(date, userID, config);
-    const primaryKey = this.keyPacket;
-    const subkeys = this.subkeys.slice().sort((a, b) => b.keyPacket.created - a.keyPacket.created);
-    let exception;
-    for (const subkey of subkeys) {
-      if (!keyID || subkey.getKeyID().equals(keyID)) {
-        try {
-          await subkey.verify(date, config);
-          const dataToVerify = { key: primaryKey, bind: subkey.keyPacket };
-          const bindingSignature = await helper.getLatestValidSignature(
-            subkey.bindingSignatures, primaryKey, enums.signature.subkeyBinding, dataToVerify, date, config
-          );
-          if (!helper.isValidSigningKeyPacket(subkey.keyPacket, bindingSignature)) {
-            continue;
-          }
-          if (!bindingSignature.embeddedSignature) {
-            throw new Error('Missing embedded signature');
-          }
-          // verify embedded signature
-          await helper.getLatestValidSignature(
-            [bindingSignature.embeddedSignature], subkey.keyPacket, enums.signature.keyBinding, dataToVerify, date, config
-          );
-          helper.checkKeyRequirements(subkey.keyPacket, config);
-          return subkey;
-        } catch (e) {
-          exception = e;
-        }
-      }
+  async getVerificationKey(keyID, date = new Date(), userID = {}, config = defaultConfig) {
+    if (!keyID) {
+      throw new Error('Key ID is required for verification');
     }
+    return getSigningOrVerificationKey(this, false, helper.validateSigningKeyPacket, keyID, date, userID, config);
+  }
 
-    try {
-      const primaryUser = await this.getPrimaryUser(date, userID, config);
-      if ((!keyID || primaryKey.getKeyID().equals(keyID)) &&
-          helper.isValidSigningKeyPacket(primaryKey, primaryUser.selfCertification, config)) {
-        helper.checkKeyRequirements(primaryKey, config);
-        return this;
-      }
-    } catch (e) {
-      exception = e;
+  /**
+   * Returns the key with the given keyID that is available for certification verification
+   * @param  {module:type/keyid~KeyID} keyID - key ID of the key to retrieve
+   * @param  {Date} [date] - use the given date to check key validity instead of the current date
+   * @param  {Object} [userID] - filter keys for the given user ID
+   * @param  {Object} [config] - Full configuration, defaults to openpgp.config
+   * @returns {Promise<Key|Subkey>} certification verification key
+   * @throws if the key ID is missing or no valid certification verification key was found
+   * @async
+   */
+  async getCertificationVerificationKey(keyID, date = new Date(), userID = {}, config = defaultConfig) {
+    if (!keyID) {
+      throw new Error('Key ID is required for verification');
     }
-    throw util.wrapError('Could not find valid signing key packet in key ' + this.getKeyID().toHex(), exception);
+    return getSigningOrVerificationKey(this, false, helper.validateCertificationKeyPacket, keyID, date, userID, config);
   }
 
   /**
    * Returns last created key or key by given keyID that is available for encryption or decryption
    * @param  {module:type/keyid~KeyID} [keyID] - key ID of a specific key to retrieve
-   * @param  {Date}   [date] - use the fiven date date to  to check key validity instead of the current date
+   * @param  {Date}   [date] - use the given date to check key validity instead of the current date
    * @param  {Object} [userID] - filter keys for the given user ID
    * @param  {Object} [config] - Full configuration, defaults to openpgp.config
    * @returns {Promise<Key|Subkey>} encryption key
@@ -313,8 +294,17 @@ class Key {
   async getEncryptionKey(keyID, date = new Date(), userID = {}, config = defaultConfig) {
     await this.verifyPrimaryKey(date, userID, config);
     const primaryKey = this.keyPacket;
-    // V4: by convention subkeys are preferred for encryption service
-    const subkeys = this.subkeys.slice().sort((a, b) => b.keyPacket.created - a.keyPacket.created);
+    try {
+      helper.checkKeyRequirements(primaryKey, config);
+    } catch (err) {
+      throw util.wrapError('Could not verify primary key', err);
+    }
+    // Prefer the most recently created valid subkey, or the subkey with
+    // the highest algorithm ID in case of equal creation timestamps.
+    const subkeys = this.subkeys.slice().sort((a, b) => (
+      b.keyPacket.created - a.keyPacket.created ||
+      b.keyPacket.algorithm - a.keyPacket.algorithm
+    ));
     let exception;
     for (const subkey of subkeys) {
       if (!keyID || subkey.getKeyID().equals(keyID)) {
@@ -322,7 +312,7 @@ class Key {
           await subkey.verify(date, config);
           const dataToVerify = { key: primaryKey, bind: subkey.keyPacket };
           const bindingSignature = await helper.getLatestValidSignature(subkey.bindingSignatures, primaryKey, enums.signature.subkeyBinding, dataToVerify, date, config);
-          if (helper.isValidEncryptionKeyPacket(subkey.keyPacket, bindingSignature)) {
+          if (helper.validateEncryptionKeyPacket(subkey.keyPacket, bindingSignature, config)) {
             helper.checkKeyRequirements(subkey.keyPacket, config);
             return subkey;
           }
@@ -334,9 +324,9 @@ class Key {
 
     try {
       // if no valid subkey for encryption, evaluate primary key
-      const primaryUser = await this.getPrimaryUser(date, userID, config);
+      const selfCertification = await this.getPrimarySelfSignature(date, userID, config);
       if ((!keyID || primaryKey.getKeyID().equals(keyID)) &&
-          helper.isValidEncryptionKeyPacket(primaryKey, primaryUser.selfCertification)) {
+          helper.validateEncryptionKeyPacket(primaryKey, selfCertification, config)) {
         helper.checkKeyRequirements(primaryKey, config);
         return this;
       }
@@ -349,10 +339,7 @@ class Key {
   /**
    * Checks if a signature on a key is revoked
    * @param {SignaturePacket} signature - The signature to verify
-   * @param  {PublicSubkeyPacket|
-   *          SecretSubkeyPacket|
-   *          PublicKeyPacket|
-   *          SecretKeyPacket} key, optional The key to verify the signature
+   * @param {PublicSubkeyPacket|SecretSubkeyPacket|PublicKeyPacket|SecretKeyPacket} [key] - Optional key to verify the signature
    * @param {Date} [date] - Use the given date for verification, instead of the current time
    * @param {Object} [config] - Full configuration, defaults to openpgp.config
    * @returns {Promise<Boolean>} True if the certificate is revoked.
@@ -380,18 +367,20 @@ class Key {
       throw new Error('Primary key is revoked');
     }
     // check for valid, unrevoked, unexpired self signature
-    const { selfCertification } = await this.getPrimaryUser(date, userID, config);
+    const selfCertification = await this.getPrimarySelfSignature(date, userID, config);
     // check for expiration time in binding signatures
     if (helper.isDataExpired(primaryKey, selfCertification, date)) {
       throw new Error('Primary key is expired');
     }
-    // check for expiration time in direct signatures
-    const directSignature = await helper.getLatestValidSignature(
-      this.directSignatures, primaryKey, enums.signature.key, { key: primaryKey }, date, config
-    ).catch(() => {}); // invalid signatures are discarded, to avoid breaking the key
+    if (primaryKey.version !== 6) {
+      // check for expiration time in direct signatures (for V6 keys, the above already did so)
+      const directSignature = await helper.getLatestValidSignature(
+        this.directSignatures, primaryKey, enums.signature.key, { key: primaryKey }, date, config
+      ).catch(() => {}); // invalid signatures are discarded, to avoid breaking the key
 
-    if (directSignature && helper.isDataExpired(primaryKey, directSignature, date)) {
-      throw new Error('Primary key is expired');
+      if (directSignature && helper.isDataExpired(primaryKey, directSignature, date)) {
+        throw new Error('Primary key is expired');
+      }
     }
   }
 
@@ -406,12 +395,13 @@ class Key {
   async getExpirationTime(userID, config = defaultConfig) {
     let primaryKeyExpiry;
     try {
-      const { selfCertification } = await this.getPrimaryUser(null, userID, config);
+      const selfCertification = await this.getPrimarySelfSignature(null, userID, config);
       const selfSigKeyExpiry = helper.getKeyExpirationTime(this.keyPacket, selfCertification);
       const selfSigExpiry = selfCertification.getExpirationTime();
-      const directSignature = await helper.getLatestValidSignature(
-        this.directSignatures, this.keyPacket, enums.signature.key, { key: this.keyPacket }, null, config
-      ).catch(() => {});
+      const directSignature = this.keyPacket.version !== 6 && // For V6 keys, the above already returns the direct-key signature.
+        await helper.getLatestValidSignature(
+          this.directSignatures, this.keyPacket, enums.signature.key, { key: this.keyPacket }, null, config
+        ).catch(() => {});
       if (directSignature) {
         const directSigKeyExpiry = helper.getKeyExpirationTime(this.keyPacket, directSignature);
         // We do not support the edge case where the direct signature expires, since it would invalidate the corresponding key expiration,
@@ -420,13 +410,35 @@ class Key {
       } else {
         primaryKeyExpiry = selfSigKeyExpiry < selfSigExpiry ? selfSigKeyExpiry : selfSigExpiry;
       }
-    } catch (e) {
+    } catch {
       primaryKeyExpiry = null;
     }
 
     return util.normalizeDate(primaryKeyExpiry);
   }
 
+
+  /**
+   * For V4 keys, returns the self-signature of the primary user.
+   * For V5 keys, returns the latest valid direct-key self-signature.
+   * This self-signature is to be used to check the key expiration,
+   * algorithm preferences, and so on.
+   * @param {Date} [date] - Use the given date for verification instead of the current time
+   * @param {Object} [userID] - User ID to get instead of the primary user for V4 keys, if it exists
+   * @param {Object} [config] - Full configuration, defaults to openpgp.config
+   * @returns {Promise<SignaturePacket>} The primary self-signature
+   * @async
+   */
+  async getPrimarySelfSignature(date = new Date(), userID = {}, config = defaultConfig) {
+    const primaryKey = this.keyPacket;
+    if (primaryKey.version === 6) {
+      return helper.getLatestValidSignature(
+        this.directSignatures, primaryKey, enums.signature.key, { key: primaryKey }, date, config
+      );
+    }
+    const { selfCertification } = await this.getPrimaryUser(date, userID, config);
+    return selfCertification;
+  }
 
   /**
    * Returns primary user and most significant (latest valid) self signature
@@ -466,10 +478,13 @@ class Key {
       }
     }
     if (!users.length) {
+      // eslint-disable-next-line @typescript-eslint/only-throw-error
       throw exception || new Error('Could not find primary user');
     }
-    await Promise.all(users.map(async function (a) {
-      return a.selfCertification.revoked || a.user.isRevoked(a.selfCertification, null, date, config);
+    // Update `revoked` status, whose value is discarded here but used below;
+    // see https://github.com/openpgpjs/openpgpjs/issues/880 for Promise.all motivation
+    await Promise.all(users.map(async a => {
+      a.selfCertification.revoked || await a.user.isRevoked(a.selfCertification, null, date, config);
     }));
     // sort by primary user flag and signature creation time
     const primaryUser = users.sort(function(a, b) {
@@ -577,7 +592,9 @@ class Key {
     const revocationSignature = await helper.getLatestValidSignature(this.revocationSignatures, this.keyPacket, enums.signature.keyRevocation, dataToVerify, date, config);
     const packetlist = new PacketList();
     packetlist.push(revocationSignature);
-    return armor(enums.armor.publicKey, packetlist.write(), null, null, 'This is a revocation certificate');
+    // An ASCII-armored Transferable Public Key packet sequence of a v6 key MUST NOT contain a CRC24 footer.
+    const emitChecksum = this.keyPacket.version !== 6;
+    return armor(enums.armor.publicKey, packetlist.write(), null, null, 'This is a revocation certificate', emitChecksum, config);
   }
 
   /**
@@ -703,9 +720,82 @@ class Key {
   }
 }
 
+/**
+ * Returns the last created key or key by given keyID available for signing or verification
+ * @param  {Key} key - key to search
+ * @param  {Boolean} needPrivateKeyMaterial - whether the key will be used for signing
+ * @param  {Function} validateKeyPacket - function to verify the signing/certification key packet
+ * @param  {module:type/keyid~KeyID} [keyID] - key ID of a specific key to retrieve
+ * @param  {Date} [date] - use the given date to check key validity instead of the current date
+ * @param  {Object} [userID] - filter keys for the given user ID
+ * @param  {Object} [config] - Full configuration, defaults to openpgp.config
+ * @returns {Promise<Key|Subkey>} signing key
+ * @throws if no valid signing/verification key was found
+ * @async
+ * @private
+ */
+export async function getSigningOrVerificationKey(key, needPrivateKeyMaterial, validateKeyPacket, keyID = null, date = new Date(), userID = {}, config = defaultConfig) {
+  await key.verifyPrimaryKey(date, userID, config);
+  const primaryKey = key.keyPacket;
+  try {
+    helper.checkKeyRequirements(primaryKey, config);
+  } catch (err) {
+    throw util.wrapError('Could not verify primary key', err);
+  }
+  // Prefer the most recently created valid subkey, or the subkey with
+  // the highest algorithm ID in case of equal creation timestamps.
+  const subkeys = key.subkeys.slice().sort((a, b) => (
+    b.keyPacket.created - a.keyPacket.created ||
+    b.keyPacket.algorithm - a.keyPacket.algorithm
+  ));
+  let exception;
+  for (const subkey of subkeys) {
+    if (!keyID || subkey.getKeyID().equals(keyID)) {
+      try {
+        if (needPrivateKeyMaterial && subkey.keyPacket.isDummy()) {
+          throw new Error('Cannot sign with a dummy key');
+        }
+        await subkey.verify(date, config);
+        const dataToVerify = { key: primaryKey, bind: subkey.keyPacket };
+        const bindingSignature = await helper.getLatestValidSignature(
+          subkey.bindingSignatures, primaryKey, enums.signature.subkeyBinding, dataToVerify, date, config
+        );
+        if (!validateKeyPacket(subkey.keyPacket, bindingSignature, config)) {
+          continue;
+        }
+        if (!bindingSignature.embeddedSignature) {
+          throw new Error('Missing embedded signature');
+        }
+        // verify embedded signature
+        await helper.getLatestValidSignature(
+          [bindingSignature.embeddedSignature], subkey.keyPacket, enums.signature.keyBinding, dataToVerify, date, config
+        );
+        helper.checkKeyRequirements(subkey.keyPacket, config);
+        return subkey;
+      } catch (e) {
+        exception = e;
+      }
+    }
+  }
+
+  try {
+    const selfCertification = await key.getPrimarySelfSignature(date, userID, config);
+    if ((!keyID || primaryKey.getKeyID().equals(keyID)) &&
+        validateKeyPacket(primaryKey, selfCertification, config)) {
+      if (needPrivateKeyMaterial && primaryKey.isDummy()) {
+        throw new Error('Cannot sign with a dummy key');
+      }
+      helper.checkKeyRequirements(primaryKey, config);
+      return key;
+    }
+  } catch (e) {
+    exception = e;
+  }
+  throw util.wrapError('Could not find valid signing key packet in key ' + key.getKeyID().toHex(), exception);
+}
+
 ['getKeyID', 'getFingerprint', 'getAlgorithmInfo', 'getCreationTime', 'hasSameFingerprintAs'].forEach(name => {
-  Key.prototype[name] =
-  Subkey.prototype[name];
+  Key.prototype[name] = Subkey.prototype[name];
 });
 
 export default Key;

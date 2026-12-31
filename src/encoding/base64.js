@@ -13,14 +13,26 @@
 
 /**
  * @module encoding/base64
- * @private
+ * @access private
  */
 
-import * as stream from '@openpgp/web-stream-tools';
-import util from '../util';
+import { transform as streamTransform } from '@openpgp/web-stream-tools';
+import * as util from '../util.ts';
 
-let encodeChunk = buf => btoa(util.uint8ArrayToString(buf));
-let decodeChunk = str => util.stringToUint8Array(atob(str));
+const Buffer = util.getNodeBuffer();
+
+let encodeChunk;
+let decodeChunk;
+if (Buffer) {
+  encodeChunk = buf => Buffer.from(buf).toString('base64');
+  decodeChunk = str => {
+    const b = Buffer.from(str, 'base64');
+    return new Uint8Array(b.buffer, b.byteOffset, b.byteLength);
+  };
+} else {
+  encodeChunk = buf => btoa(util.uint8ArrayToString(buf));
+  decodeChunk = str => util.stringToUint8Array(atob(str));
+}
 
 /**
  * Convert binary array to radix-64
@@ -30,15 +42,15 @@ let decodeChunk = str => util.stringToUint8Array(atob(str));
  */
 export function encode(data) {
   let buf = new Uint8Array();
-  return stream.transform(data, value => {
+  return streamTransform(data, value => {
     buf = util.concatUint8Array([buf, value]);
     const r = [];
-    const bytesPerLine = 45; // 60 chars per line * (3 bytes / 4 chars of base64).
+    const bytesPerLine = 48; // 64 chars per line * (3 bytes / 4 chars of base64).
     const lines = Math.floor(buf.length / bytesPerLine);
     const bytes = lines * bytesPerLine;
     const encoded = encodeChunk(buf.subarray(0, bytes));
     for (let i = 0; i < lines; i++) {
-      r.push(encoded.substr(i * 60, 60));
+      r.push(encoded.substr(i * 64, 64));
       r.push('\n');
     }
     buf = buf.subarray(bytes);
@@ -54,7 +66,7 @@ export function encode(data) {
  */
 export function decode(data) {
   let buf = '';
-  return stream.transform(data, value => {
+  return streamTransform(data, value => {
     buf += value;
 
     // Count how many whitespace characters there are in buf
